@@ -2869,20 +2869,26 @@ Sched.claimPhysics = function()
     return #used > 0
 end
 
--- BRING MOB (estilo Xeter): a cada quadro os mobs da quest dentro do alcance sao colocados no ponto embaixo de voce
--- e ficam com velocidade zero. Assim o empurrao do golpe nao leva o mob para longe e o personagem nao precisa persegui-lo.
+-- BRING MOB (estavel): puxa mobs da quest sob voce por CFrame direto + velocity zero.
+-- Sem TweenService nos NPCs (era a principal fonte de jitter/falha). Ownership flexivel.
 Sched.gatherPoint = function()
     local r = root()
     if not r then return nil end
-    if Config.posMethod == "Below" then return r.Position + Vector3.new(0, Config.farmDist, 0) end
-    if Config.posMethod == "Behind" then return r.Position - Vector3.new(0, 3, Config.farmDist) end
-    return r.Position - Vector3.new(0, Config.farmDist, 0)
+    local d = math.clamp(tonumber(Config.farmDist) or 12, 4, 40)
+    if Config.posMethod == "Below" then
+        return r.Position + Vector3.new(0, d, 0)
+    end
+    if Config.posMethod == "Behind" then
+        local look = r.CFrame.LookVector
+        return r.Position - look * d + Vector3.new(0, 2, 0)
+    end
+    -- Above (padrao): mobs logo abaixo do player para bater de cima
+    return r.Position - Vector3.new(0, math.min(d, 14), 0)
 end
 do
-local warned, ownershipWarned, lastSim, lastPull = false, false, 0, 0
+local warned, lastSim = false, 0
 local cache, cacheAt, cacheFor, motions = {}, 0, nil, {}
-local function stopMotion(part, info)
-    if info.tween then pcall(function() info.tween:Cancel() end) end
+local function restore(part, info)
     pcall(function()
         if part and part.Parent and info.cc ~= nil then part.CanCollide = info.cc end
         if info.h and info.h.Parent then
@@ -2894,88 +2900,123 @@ local function stopMotion(part, info)
     motions[part] = nil
 end
 local function stopAll()
-    for part, info in pairs(motions) do stopMotion(part, info) end
+    for part, info in pairs(motions) do restore(part, info) end
 end
-local function ownsPhysics(part)
+local function canControl(part, distToPlayer)
+    -- isnetworkowner em varios executors mente / falha: nao bloqueia o bring
     if not isnetworkowner then return true end
     local ok, owned = pcall(isnetworkowner, part)
-    return ok and owned == true
+    if not ok then return true end
+    if owned == true then return true end
+    -- perto o suficiente ainda tenta (servidor costuma ceder ownership)
+    return distToPlayer <= 90
 end
-local function moveMob(e, spot)
-    local state = motions[e.p]
+local function pinMob(e, spot)
+    local part, hum = e.p, e.h
+    if not (part and part.Parent and hum and hum.Parent and hum.Health > 0) then return end
+    local state = motions[part]
     if not state then
-        state = {h = e.h, cc = e.p.CanCollide, ws = e.h.WalkSpeed, jp = e.h.JumpPower}
-        motions[e.p] = state
+        state = {h = hum, cc = part.CanCollide, ws = hum.WalkSpeed, jp = hum.JumpPower}
+        motions[part] = state
     end
-    state.h = e.h
+    state.h = hum
     pcall(function()
-        e.p.CanCollide = false
-        e.h.WalkSpeed = 0
-        e.h.JumpPower = 0
+        part.CanCollide = false
+        hum.WalkSpeed = 0
+        hum.JumpPower = 0
+        hum.PlatformStand = true
+        -- remove forces que brigam com o pin
+        for _, c in ipairs(part:GetChildren()) do
+            if c:IsA("BodyMover") or c:IsA("BodyVelocity") or c:IsA("BodyPosition")
+                or c:IsA("LinearVelocity") or c:IsA("AlignPosition") or c:IsA("VectorForce") then
+                c:Destroy()
+            end
+        end
+        local pos = part.Position
+        local dist = (pos - spot).Magnitude
+        local nextPos
+        if dist > 120 then
+            nextPos = pos:Lerp(spot, 0.28)
+        elseif dist > 40 then
+            nextPos = pos:Lerp(spot, 0.45)
+        elseif dist > 8 then
+            nextPos = pos:Lerp(spot, 0.7)
+        else
+            nextPos = spot
+        end
+        part.CFrame = CFrame.new(nextPos)
+        part.AssemblyLinearVelocity = Vector3.zero
+        part.AssemblyAngularVelocity = Vector3.zero
     end)
-    local distance = (e.p.Position - spot).Magnitude
-    local targetDelta = state.target and (state.target - spot).Magnitude or math.huge
-    local moving = state.tween and state.tween.PlaybackState == Enum.PlaybackState.Playing
-    if targetDelta <= 8 and (moving or distance <= 8) then return end
-    if state.tween then pcall(function() state.tween:Cancel() end) end
-    state.tween = nil
-    state.target = spot
-    if distance <= 8 then return end
-    local duration = math.clamp(distance / 500, 0.1, 0.45)
-    local goal = CFrame.new(spot) * (e.p.CFrame - e.p.CFrame.Position)
-    local tween = TS:Create(e.p, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = goal})
-    state.tween = tween
-    tween:Play()
 end
 local function pull()
-    if os.clock() - lastPull < 0.12 then return end
-    lastPull = os.clock()
     if Stopped or not Config.bringMob or not Running or not ActiveCombatMob then
-        stopAll()
+        if next(motions) then stopAll() end
         cache, cacheFor = {}, nil
         return
     end
     local r = root()
     if not r then stopAll() return end
-    if not sethiddenproperty and not warned then
+    if not sethiddenproperty and not setsimulationradius and not warned then
         warned = true
         pcall(function()
-            StarterGui:SetCore("SendNotification", {Title = NAME, Text = "Bring Mob: o executor nao consegue ajustar a SimulationRadius.", Duration = 6})
+            StarterGui:SetCore("SendNotification", {
+                Title = NAME,
+                Text = "Bring Mob: executor sem sethiddenproperty/setsimulationradius — puxao pode falhar longe.",
+                Duration = 6,
+            })
         end)
     end
-    if os.clock() - lastSim > 1 then
+    if os.clock() - lastSim > 0.75 then
         lastSim = os.clock()
         Sched.claimPhysics()
     end
     local target = Sched.gatherPoint()
     if not target then return end
-    if os.clock() - cacheAt > 0.25 or cacheFor ~= ActiveCombatMob then
+    if os.clock() - cacheAt > 0.2 or cacheFor ~= ActiveCombatMob then
         cacheAt, cacheFor = os.clock(), ActiveCombatMob
         cache = mobsOf(ActiveCombatMob)
+        -- ordena pelos mais perto de voce (puxa os uteis primeiro)
+        table.sort(cache, function(a, b)
+            local da = (a.p.Position - r.Position).Magnitude
+            local db = (b.p.Position - r.Position).Magnitude
+            return da < db
+        end)
     end
     local seen, n = {}, 0
-    local limit = math.max(1, math.floor(Config.bringCount))
+    local limit = math.max(1, math.floor(tonumber(Config.bringCount) or 12))
+    local maxDist = math.max(40, tonumber(Config.bringDist) or 300)
     for _, e in ipairs(cache) do
         if n >= limit then break end
-        if e.p.Parent and e.h.Parent and e.h.Health > 0 and (e.p.Position - r.Position).Magnitude <= Config.bringDist then
-            if ownsPhysics(e.p) then
+        if e.p and e.p.Parent and e.h and e.h.Parent and e.h.Health > 0 then
+            local dist = (e.p.Position - r.Position).Magnitude
+            if dist <= maxDist and canControl(e.p, dist) then
                 n = n + 1
                 seen[e.p] = true
-                local ang = n * 2.4
-                local spot = target + Vector3.new(math.cos(ang) * 2.5, 0, math.sin(ang) * 2.5)
-                moveMob(e, spot)
-            elseif not ownershipWarned then
-                ownershipWarned = true
-                pcall(function()
-                    StarterGui:SetCore("SendNotification", {Title = NAME, Text = "Bring Mob: sem network ownership do NPC; aumente a proximidade ou desligue Freeze Mob.", Duration = 6})
-                end)
+                -- anel apertado sob o player (nao espalha 2.5*n metros)
+                local ang = n * 2.15
+                local radius = (n == 1) and 0 or (1.6 + (n % 4) * 0.9)
+                local spot = target + Vector3.new(math.cos(ang) * radius, 0, math.sin(ang) * radius)
+                pinMob(e, spot)
             end
         end
     end
     for part, info in pairs(motions) do
-        if not seen[part] or not part.Parent then stopMotion(part, info) end
+        if not seen[part] or not part.Parent then restore(part, info) end
     end
 end
+-- Stepped segura velocity; Heartbeat reposiciona
+keep(RS.Stepped:Connect(function()
+    if Stopped or not Config.bringMob then return end
+    for part, _ in pairs(motions) do
+        if part and part.Parent then
+            pcall(function()
+                part.AssemblyLinearVelocity = Vector3.zero
+                part.AssemblyAngularVelocity = Vector3.zero
+            end)
+        end
+    end
+end))
 keep(RS.Heartbeat:Connect(pull))
 end
 
@@ -3429,7 +3470,25 @@ local function killQuestMobs(q, st, spec, lvl, alive, setS)
         setS("Lv " .. lvl .. " | " .. q.name .. " | " .. #list .. "x " .. q.mob .. " | " .. atkInfo()
             .. (idleDmg > 4 and (" | SEM DANO ha " .. math.floor(idleDmg) .. "s") or ""))
         if Config.bringMob then
+            -- chega perto uma vez; depois segura posicao e deixa o Bring trazer os mobs
+            local rr = root()
+            if rr and tgt.p and tgt.p.Parent then
+                local d = (tgt.p.Position - rr.Position).Magnitude
+                if d > 55 then
+                    Stab.hold(false)
+                    if not moveTo(CFrame.new(hoverPos(tgt.p.Position, farmHover(), tgt.p.CFrame.LookVector)), Config.tweenSpeed, alive) then
+                        break
+                    end
+                end
+            end
             Stab.hold(true)
+            rr = root()
+            if rr then
+                pcall(function()
+                    rr.AssemblyLinearVelocity = Vector3.zero
+                    rr.AssemblyAngularVelocity = Vector3.zero
+                end)
+            end
         elseif not Stab.follow(tgt.p, farmHover(), alive) then
             break
         end
