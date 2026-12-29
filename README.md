@@ -1,4 +1,6 @@
---// CAPIVARA HUB v7.1 - Blox Fruits (Nova Fast Attack)
+--// CAPIVARA HUB v7.3 STACK - Blox Fruits (Yama / Tushita / CDK + fixes)
+-- v7.2: Fast Attack estável, Submerged exit, Bones/Katakuri
+-- v7.3: Auto Yama full, Auto Tushita full, Auto CDK + CDK Fully (stack farming)
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 local Players = game:GetService("Players")
@@ -18,7 +20,7 @@ local VIM = nil
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
 local NAME = "Capivara Hub"
-local VERSION = "v7.1"
+local VERSION = "v7.3.2-RaidFix"
 local CFG_FILE = "OrionHub_config.json"
 local BTN = {b64 = {
     "iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAYAAAA5ZDbSAABrgUlEQVR42t39d7xnVXX/jz/33qe82+1t7vQ+zNA7CArYwQYqRCNq7GhMNMbkk4",
@@ -389,7 +391,7 @@ local Config = {
     windowW = 820, windowH = 563, keybind = "RightControl", showName = false, snow = true, motion = true,
     tweenSpeed = 300, tweenMode = "Tween", farmDist = 12, posMethod = "Above", orbitRadius = 12, orbitHeight = 8, orbitSpeed = 1.4,
     weapon = "Melee", haki = true, faceMob = false, noclip = true,
-    atkDelay = 0.02, novaRange = 60, novaTargets = 12, fast = true, stabilize = true,
+    atkDelay = 0.045, novaRange = 55, novaTargets = 10, fast = true, stabilize = true,
     chestSpeed = 200, chestFlightClearance = 250, chestSubmergedRadius = 700, chestSubmergedFallbackRadius = 350,
     fruitSpeed = 200, tpSpeed = 200, store = true, hopDelay = 6,
     seaHeight = 35, seaSpeed = 200, seaSkills = true, bossHeight = 14, bossSkills = false, aimCam = false,
@@ -402,7 +404,7 @@ local Config = {
     sLev = false, sLevSeg = false, sBeast = false, sShark = false, sPiranha = false, sFish = false, sGhost = false,
     autoBoat = false, boatType = "PirateBrigade", boatSpeed = 150,
     fruit = false, hop = false, gacha = false, gachaDelay = 2, autoStore = false, autoBerry = false,
-    swYama = false, swTushita = false, swHallow = false, swCanvander = false, swTrident = false,
+    swYama = false, swYamaFull = false, swTushita = false, swTushitaFull = false, swCDK = false, swCDKFull = false, swHallow = false, swCanvander = false, swTrident = false,
     swBuddy = false, swDagger = false, swTwin = false,
     swPole = false, swFlail = false, swGravity = false, swDragonTrident = false, swRengoku = false,
     bartilo = false, colosseum = false, citizen = false, raceV2 = false, raceV3 = false,
@@ -437,7 +439,7 @@ if (Config.cfgVer or 0) < 4 then
     Config.bringMob = false
 end
 if (Config.cfgVer or 0) < 6 then
-    Config.farmDist = math.max(Config.farmDist, 12) -- menos "colado" no mob
+    Config.farmDist = math.max(Config.farmDist, 14) -- menos colado no mob (mais estável)
     Config.stabilize = true
     Config.cfgVer = 6
 end
@@ -461,11 +463,19 @@ end
 Config.tweenMode = "Tween"
 if (Config.cfgVer or 0) < 10 then
     Config.tweenSpeed = math.max(tonumber(Config.tweenSpeed) or 300, 300)
-    Config.atkDelay = 0.02
+    Config.atkDelay = 0.045
     Config.cfgVer = 10
 end
+-- v11: Fast Attack estável (Potassium / Real Executor PC) + Submerged exit
+if (Config.cfgVer or 0) < 11 then
+    Config.atkDelay = 0.045
+    Config.novaRange = math.min(tonumber(Config.novaRange) or 55, 55)
+    Config.novaTargets = math.min(tonumber(Config.novaTargets) or 10, 10)
+    Config.farmDist = math.max(tonumber(Config.farmDist) or 14, 14)
+    Config.cfgVer = 11
+end
 Config.tweenSpeed = math.clamp(tonumber(Config.tweenSpeed) or 300, 20, 500)
-Config.atkDelay = math.clamp(tonumber(Config.atkDelay) or 0.02, 0.02, 0.2)
+Config.atkDelay = math.clamp(tonumber(Config.atkDelay) or 0.045, 0.03, 0.15)
 for _, k in ipairs({"farm", "tpGo", "autoBoat", "gacha", "autoBerry"}) do Config[k] = false end
 local saveCfg
 do
@@ -1497,10 +1507,20 @@ local function detectSea()
 end
 
 local function partOf(v)
+    if not v then return nil end
     if v:IsA("BasePart") then return v end
     if v:IsA("Model") then
-        return v:FindFirstChild("HumanoidRootPart") or v.PrimaryPart or v:FindFirstChildWhichIsA("BasePart", true)
+        local hrp = v:FindFirstChild("HumanoidRootPart")
+        if hrp and hrp:IsA("BasePart") then return hrp end
+        local ok, pp = pcall(function() return v.PrimaryPart end)
+        if ok and pp and pp:IsA("BasePart") then return pp end
+        return v:FindFirstChildWhichIsA("BasePart", true)
     end
+    -- MeshPart / qualquer Instance: tenta filhos com segurança
+    local ok, hrp = pcall(function() return v:FindFirstChild("HumanoidRootPart") end)
+    if ok and hrp and hrp:IsA("BasePart") then return hrp end
+    local ok2, bp = pcall(function() return v:FindFirstChildWhichIsA("BasePart", true) end)
+    if ok2 and bp then return bp end
     return nil
 end
 
@@ -1926,6 +1946,15 @@ do
         return out
     end
     local lastSwing = 0
+    local lastHitFire = 0
+    local function effectiveDelay()
+        -- Bones / Katakuri (cake) precisam de delay um pouco maior pra não bugar no Potassium
+        local d = tonumber(Config.atkDelay) or 0.045
+        if Config.bones or Config.cake or Config.cakeQuest then
+            d = math.max(d, 0.05)
+        end
+        return math.clamp(d, 0.03, 0.15)
+    end
     local function swing()
         if not Config.fast then Nova.state = "desligado" return end
         if not Net.ready then return end
@@ -1940,19 +1969,45 @@ do
         if not (rootPart and h and h.Health > 0) then Nova.state = "sem personagem" return end
         local tool = char:FindFirstChildOfClass("Tool")
         local wt = tool and tool:GetAttribute("WeaponType")
+        -- fallback: alguns styles não setam WeaponType
+        if not wt and tool then
+            local n = string.lower(tool.Name or "")
+            if string.find(n, "sword", 1, true) or string.find(n, "blade", 1, true) then wt = "Sword" end
+            if string.find(n, "combat", 1, true) or string.find(n, "dark step", 1, true)
+                or string.find(n, "electric", 1, true) or string.find(n, "water kung", 1, true)
+                or string.find(n, "dragon claw", 1, true) or string.find(n, "superhuman", 1, true)
+                or string.find(n, "death step", 1, true) or string.find(n, "sharkman", 1, true)
+                or string.find(n, "godhuman", 1, true) or string.find(n, "sanguine", 1, true) then
+                wt = "Melee"
+            end
+        end
         if wt ~= "Melee" and wt ~= "Sword" then
             Nova.state = "equipe Melee ou Sword"
             return
         end
         local now = os.clock()
-        if now - lastSwing < Config.atkDelay then return end
+        local delay = effectiveDelay()
+        if now - lastSwing < delay then return end
         lastSwing = now
-        gameSwing()
+        -- golpe visual do framework + remote hit (rate limited)
+        pcall(gameSwing)
+        -- ativa a tool também (ajuda Potassium / Real Executor quando o controller falha)
+        pcall(function()
+            if tool and tool:FindFirstChild("RemoteFunction") == nil then
+                tool:Activate()
+            end
+        end)
+        if now - lastHitFire < (delay * 0.85) then
+            Nova.state = "cooldown"
+            return
+        end
+        lastHitFire = now
         local targets = collect(rootPart)
         Nova.targets = #targets
         if #targets == 0 then Nova.state = "sem alvos no alcance" return end
         local list, head = {}, nil
-        for i = 1, math.min(#targets, Config.novaTargets) do
+        local maxT = math.min(#targets, math.clamp(tonumber(Config.novaTargets) or 10, 1, 12))
+        for i = 1, maxT do
             local m = targets[i][1]
             local added = false
             for _, part in ipairs(m:GetChildren()) do
@@ -1961,15 +2016,19 @@ do
             if not added then list[#list + 1] = {m, targets[i][2]} end
             head = head or m:FindFirstChild("Head") or targets[i][2]
         end
-        local hash = tostring(lp.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+        if not head then return end
+        local hash = tostring(lp.UserId):sub(2, 4) .. tostring(math.floor(now * 1000) % 100000)
         pcall(function()
-            Net.module:RemoteEvent("RegisterHit", true)
-            Net.reg:FireServer()
-            Net.hit:FireServer(head, list, {}, hash)
+            if Net.module and Net.module.RemoteEvent then
+                Net.module:RemoteEvent("RegisterHit", true)
+            end
+            if Net.reg then Net.reg:FireServer() end
+            if Net.hit then Net.hit:FireServer(head, list, {}, hash) end
         end)
         Nova.swings = Nova.swings + 1
-        Nova.state = "atacando " .. math.min(#targets, Config.novaTargets) .. " alvo(s)"
+        Nova.state = "atacando " .. maxT .. " alvo(s)"
     end
+    -- Heartbeat mais leve: só tenta a cada frame mas o delay interno controla
     keep(RS.Heartbeat:Connect(function()
         if Stopped then return end
         local ok, err = pcall(swing)
@@ -2381,7 +2440,7 @@ Sched.idle = {
     factory = "aguardando o evento da Fabrica aparecer (Sea 2)",
     killIndra = "aguardando o Rip Indra aparecer", killReaper = "aguardando o Soul Reaper aparecer",
     killBeard = "aguardando o Barba Negra aparecer", sea = "aguardando monstros do mar aparecerem",
-    buyChip = "voce ja tem o chip (ou esta numa raid)", raid = "o chip nao foi detectado (mochila/inventario): ligue o Auto Buy Chip ou compre um",
+    buyChip = "voce ja tem o chip (ou esta numa raid)", raid = "chip nao detectado: Auto Buy Chip tenta comprar; se falhar, compre manual no Mysterious Scientist",
     awaken = "pronto", pads = "pronto", autoBerry = "voce esta com outro farm ligado: so coleto berries ja carregadas",
     fruit = "nenhuma fruta nova no mapa",
 }
@@ -2737,7 +2796,18 @@ local function chooseQuest(level, filter, preferSubmerged)
 end
 
 local function npcPartOf(n)
-    return n:FindFirstChild("HumanoidRootPart") or n.PrimaryPart or n:FindFirstChildWhichIsA("BasePart", true)
+    if not n then return nil end
+    if n:IsA("BasePart") then return n end
+    local ok1, hrp = pcall(function() return n:FindFirstChild("HumanoidRootPart") end)
+    if ok1 and hrp and hrp:IsA("BasePart") then return hrp end
+    -- PrimaryPart so existe em Model; nunca acessar direto em Part/MeshPart
+    if n:IsA("Model") then
+        local ok2, pp = pcall(function() return n.PrimaryPart end)
+        if ok2 and pp and pp:IsA("BasePart") then return pp end
+    end
+    local ok3, bp = pcall(function() return n:FindFirstChildWhichIsA("BasePart", true) end)
+    if ok3 and bp then return bp end
+    return nil
 end
 local function findQuestNPC(center, maxRadius, loose)
     if not center then return nil end
@@ -3213,68 +3283,163 @@ do
             task.wait(0.4)
             return not nearSubmerged()
         end
-        local r = root()
-        if not r then return false end
-        local start = r.Position
+        local r0 = root()
+        if not r0 then return false end
+        local start = r0.Position
+
         local function confirmExit()
             local current = root()
             if not current then return false end
-            if (current.Position - start).Magnitude > 80 then
+            if (current.Position - start).Magnitude > 100 then
                 submergedArrivalPos = nil
                 return not nearSubmerged()
             end
-            -- ainda perto do ponto inicial, mas ja nao detecta submerged
             if not nearSubmerged() then
                 submergedArrivalPos = nil
                 return true
             end
             return false
         end
+
         local function requestExit()
-            local rf = getNet("RF/SubmarineTransportation")
-            if rf and rf:IsA("RemoteFunction") then
-                local ok = pcall(function() rf:InvokeServer("InitiateTeleport", "Tiki Outpost") end)
-                if ok then return true end
-            end
-            -- fallback remoto generico
+            local tried = false
+            pcall(function()
+                local rf = getNet("RF/SubmarineTransportation")
+                if rf and rf:IsA("RemoteFunction") then
+                    for _, args in ipairs({
+                        {"InitiateTeleport", "Tiki Outpost"},
+                        {"TravelToTikiOutpost"},
+                        {"TravelToTiki"},
+                        {"Exit"},
+                    }) do
+                        pcall(function() rf:InvokeServer(table.unpack(args)) end)
+                        tried = true
+                    end
+                end
+            end)
             pcall(function() invoke("SubmarineTransportation", "InitiateTeleport", "Tiki Outpost") end)
+            pcall(function() invoke("SubmarineTransportation", "TravelToTikiOutpost") end)
             pcall(function()
                 local rf2 = getNet("RF/SubmarineWorkerSpeak")
-                if rf2 then rf2:InvokeServer("TravelToTikiOutpost") end
+                if rf2 then
+                    pcall(function() rf2:InvokeServer("TravelToTikiOutpost") end)
+                    pcall(function() rf2:InvokeServer("TravelToTiki") end)
+                    pcall(function() rf2:InvokeServer("Leave") end)
+                end
             end)
-            return false
+            return tried
         end
+
+        local function findSubWorker()
+            -- 1) findNPC padrao
+            local w = findNPC({"submarineworker", "submarinetransport", "submarine", "subport", "submarine worker"})
+            if w then return w end
+            -- 2) workspace.NPCs
+            local npcs = workspace:FindFirstChild("NPCs")
+            if npcs then
+                for _, m in ipairs(npcs:GetChildren()) do
+                    local n = norm(m.Name)
+                    if string.find(n, "submarine", 1, true) or string.find(n, "subport", 1, true)
+                        or string.find(n, "sub worker", 1, true) then
+                        return m
+                    end
+                end
+            end
+            -- 3) qualquer model/part com nome
+            for _, m in ipairs(workspace:GetDescendants()) do
+                if m:IsA("Model") or m:IsA("BasePart") then
+                    local n = norm(m.Name)
+                    if string.find(n, "submarineworker", 1, true) or n == "submarine worker"
+                        or n == "submarine worker2" or string.find(n, "submarine worker", 1, true) then
+                        return m
+                    end
+                end
+            end
+            return nil
+        end
+
         if setS then setS("saindo da Submerged Island pelo NPC/submarino (Tiki Outpost)...") end
-        -- tenta remote direto
+
+        -- SEMPRE: tween ate o Submarine Worker primeiro
+        local worker = findSubWorker()
+        local part = worker and npcPartOf(worker)
+        if not part and worker and worker:IsA("BasePart") then part = worker end
+
+        if part then
+            if setS then setS("tween ate o Submarine Worker para sair...") end
+            -- varias tentativas de chegar perto do NPC
+            for attempt = 1, 6 do
+                if alive and not alive() then return false end
+                if confirmExit() then return true end
+                local goal = CFrame.new(part.Position + Vector3.new(0, 4, 6))
+                -- se o NPC se moveu, atualiza
+                local fresh = findSubWorker()
+                local fp = fresh and npcPartOf(fresh)
+                if fp then
+                    part = fp
+                    goal = CFrame.new(part.Position + Vector3.new(0, 4, 6))
+                end
+                moveTo(goal, math.max(Config.tweenSpeed or 300, 280), alive)
+                task.wait(0.2)
+                local rr = root()
+                if rr and (rr.Position - part.Position).Magnitude < 20 then
+                    break
+                end
+            end
+
+            local model = (worker and (worker:FindFirstAncestorOfClass("Model") or (worker:IsA("Model") and worker))) or part.Parent
+            if model and not model:IsA("Model") then
+                model = model:FindFirstAncestorOfClass("Model") or model
+            end
+
+            -- interage com o NPC
+            for attempt = 1, 5 do
+                if alive and not alive() then return false end
+                if confirmExit() then return true end
+                if setS then setS("falando com Submarine Worker para ir ao Tiki Outpost...") end
+                pcall(function()
+                    if model then firePrompts(model) end
+                    if part then firePrompts(part) end
+                end)
+                task.wait(0.25)
+                clickUi({"tiki outpost", "tiki", "leave", "sair", "surface", "exit", "back", "voltar", "travel"}, true)
+                task.wait(0.15)
+                clickUi({"yes", "sim", "confirm", "confirmar", "ok", "accept"}, true)
+                task.wait(0.15)
+                requestExit()
+                -- clique visual no NPC
+                pcall(function()
+                    local cam = workspace.CurrentCamera
+                    if cam and part and VIM then
+                        local sp = cam:WorldToViewportPoint(part.Position)
+                        VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, true, game, 1)
+                        task.wait(0.05)
+                        VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, false, game, 1)
+                    end
+                end)
+                for _ = 1, 15 do
+                    if confirmExit() then return true end
+                    task.wait(0.12)
+                end
+            end
+        else
+            if setS then setS("nao achei Submarine Worker na Submerged; tentando remote...") end
+            requestExit()
+            for _ = 1, 20 do
+                if alive and not alive() then return false end
+                if confirmExit() then return true end
+                task.wait(0.15)
+            end
+        end
+
+        -- ultima tentativa remote
         requestExit()
-        for _ = 1, 25 do
+        for _ = 1, 20 do
             if alive and not alive() then return false end
             if confirmExit() then return true end
             task.wait(0.12)
         end
-        -- vai ate o Submarine Worker na ilha e usa prompt/UI
-        local worker = findNPC({"submarineworker", "submarinetransport", "submarine"})
-        if worker then
-            local part = npcPartOf(worker) or (worker:IsA("BasePart") and worker)
-            if part then
-                if setS then setS("indo ate o Submarine Worker para sair...") end
-                moveTo(CFrame.new(part.Position + Vector3.new(0, 3, 4)), Config.tweenSpeed, alive)
-                task.wait(0.2)
-            end
-            local model = worker:FindFirstAncestorOfClass("Model") or worker
-            firePrompts(model)
-            task.wait(0.3)
-            clickUi({"tiki outpost", "tiki", "leave", "sair", "surface", "exit"}, true)
-            task.wait(0.25)
-            clickUi({"yes", "sim", "confirm", "confirmar"}, true)
-            requestExit()
-            for _ = 1, 35 do
-                if alive and not alive() then return false end
-                if confirmExit() then return true end
-                task.wait(0.12)
-            end
-        end
-        exitBusyUntil = os.clock() + 3
+        exitBusyUntil = os.clock() + 2.5
         if setS then setS("nao confirmei a saida da Submerged; tentando de novo em breve") end
         return not nearSubmerged()
     end
@@ -4609,7 +4774,7 @@ table.insert(Sched.cleanups, function(key)
     end
 end)
 local GRIND_KEYS = {"farm", "chest", "bones", "cake", "cakeQuest", "elite", "hopBeard", "bartilo", "citizen", "saber", "sea2Quest", "sea3Quest", "raceV2", "raceV3",
-    "autoBoat", "swYama", "swTushita", "swHallow", "swCanvander", "swTrident", "swBuddy", "swDagger", "swTwin", "swPole", "swFlail", "swGravity", "swDragonTrident", "swRengoku"}
+    "autoBoat", "swYama", "swYamaFull", "swTushita", "swTushitaFull", "swCDK", "swCDKFull", "swHallow", "swCanvander", "swTrident", "swBuddy", "swDagger", "swTwin", "swPole", "swFlail", "swGravity", "swDragonTrident", "swRengoku"}
 local function anyGrind()
     for _, k in ipairs(GRIND_KEYS) do
         if Config[k] then return true end
@@ -5773,15 +5938,65 @@ local FRUIT_RANK = {rocket = 1, spin = 2, blade = 3, spring = 4, bomb = 5, smoke
     ice = 10, sand = 11, dark = 12, diamond = 13, light = 14, rubber = 15, barrier = 16, ghost = 17, magma = 18}
 local RAID_ADVANCED = {phoenix = true, dough = true}
 local chipInv = {t = -1e9, has = false}
-local function hasChip()
-    if findTool({"microchip"}) ~= nil then return true end
-    if os.clock() - chipInv.t > 4 then
+local CHIP_NAME_PATS = {"microchip", "specialmicrochip", "raidchip", "specialchip", "chip"}
+local function toolLooksLikeChip(t)
+    if not t or not t:IsA("Tool") then return false end
+    local n = norm(t.Name)
+    -- evita confundir com outras tools: precisa ter "chip" e (micro/special/raid) OU nome exato comum
+    if string.find(n, "microchip", 1, true) then return true end
+    if string.find(n, "specialmicrochip", 1, true) then return true end
+    if string.find(n, "raidchip", 1, true) then return true end
+    if n == "specialchip" or n == "microchip" then return true end
+    if string.find(n, "chip", 1, true) and (string.find(n, "special", 1, true) or string.find(n, "raid", 1, true) or string.find(n, "micro", 1, true)) then
+        return true
+    end
+    return false
+end
+local function findChipTool()
+    for _, cont in ipairs({lp.Character, lp.Backpack}) do
+        if cont then
+            for _, t in ipairs(cont:GetChildren()) do
+                if toolLooksLikeChip(t) then return t end
+            end
+        end
+    end
+    -- fallback generico
+    return findTool({"microchip", "specialmicrochip", "raidchip"})
+end
+local function hasChip(force)
+    local tool = findChipTool()
+    if tool then
+        chipInv.has = true
+        chipInv.t = os.clock()
+        return true
+    end
+    if force or os.clock() - chipInv.t > 2.5 then
         chipInv.t = os.clock()
         chipInv.has = false
+        -- inventario remoto
         local inv = invoke("getInventory")
         if type(inv) == "table" then
             for _, it in pairs(inv) do
-                if type(it) == "table" and it.Name and string.find(norm(it.Name), "microchip", 1, true) then chipInv.has = true break end
+                if type(it) == "table" and it.Name then
+                    local n = norm(it.Name)
+                    if string.find(n, "microchip", 1, true) or string.find(n, "specialmicrochip", 1, true)
+                        or (string.find(n, "chip", 1, true) and (string.find(n, "special", 1, true) or string.find(n, "raid", 1, true))) then
+                        chipInv.has = true
+                        break
+                    end
+                elseif type(it) == "string" then
+                    local n = norm(it)
+                    if string.find(n, "microchip", 1, true) then chipInv.has = true break end
+                end
+            end
+        end
+        -- RaidsNpc Check
+        if not chipInv.has then
+            local ok, res = pcall(function() return invoke("RaidsNpc", "Check") end)
+            if ok and res then
+                if res == true or res == 1 then chipInv.has = true end
+                if type(res) == "table" and (res.Chip or res.HasChip or res.Microchip) then chipInv.has = true end
+                if type(res) == "string" and string.find(norm(res), "chip", 1, true) then chipInv.has = true end
             end
         end
     end
@@ -5913,39 +6128,99 @@ local function loadRaidPaymentFruit(candidate, alive, setS)
 end
 
 local chipBuyRetryAt = 0
+local chipBuyFails = 0
+local function tryBuyChipRemote(raidName)
+    local results = {}
+    local variants = {
+        {"RaidsNpc", "Select", raidName},
+        {"RaidsNpc", "Select", string.lower(raidName)},
+        {"RaidsNpc", "Chip", raidName},
+        {"RaidsNpc", "Buy", raidName},
+        {"RaidsNpc", raidName},
+    }
+    for _, args in ipairs(variants) do
+        local ok, res = pcall(function() return invoke(table.unpack(args)) end)
+        results[#results + 1] = tostring(res)
+        if ok and res ~= nil and res ~= false then
+            return res, results
+        end
+        task.wait(0.08)
+    end
+    return results[#results], results
+end
 regFeature("buyChip", 39, function()
-    return (Config.buyChip or Config.raid) and not hasChip() and not inRaid()
+    return (Config.buyChip or Config.raid) and not hasChip(true) and not inRaid()
 end, function(alive, setS)
     detectSea()
     if SEA == 1 then setS("raids so existem no Sea 2 e Sea 3") task.wait(2) return end
+    if hasChip(true) then setS("chip ja detectado") return end
     if os.clock() < chipBuyRetryAt then
-        setS("aguardando nova tentativa de compra do chip...")
-        task.wait(math.min(1, chipBuyRetryAt - os.clock()))
+        local left = math.max(0, chipBuyRetryAt - os.clock())
+        setS(string.format("aguardando nova tentativa de compra do chip (%.1fs)...", left))
+        task.wait(math.min(0.6, left + 0.05))
         return
     end
+    local raidName = Config.raidType or "Flame"
     local paymentTool
+    local paidWithFruit = false
     if Config.badFruit then
         local candidate = cheapestRaidFruit()
         if candidate then
+            setS("tentando pagar chip " .. raidName .. " com fruta " .. tostring(candidate.name) .. "...")
             paymentTool = loadRaidPaymentFruit(candidate, alive, setS)
             if paymentTool then
-                setS("pagando o chip " .. Config.raidType .. " com " .. candidate.name .. "...")
+                paidWithFruit = true
+                setS("pagando o chip " .. raidName .. " com " .. candidate.name .. "...")
             else
-                setS("nao consegui carregar/equipar " .. candidate.name .. "; compra cancelada")
-                chipBuyRetryAt = os.clock() + 4
-                return
+                setS("nao deu pra equipar " .. tostring(candidate.name) .. "; tentando com beli/fragments...")
+                -- NAO cancela: cai pro beli
             end
+        else
+            setS("sem fruta barata na mochila; comprando com beli/fragments...")
         end
     end
-    if not paymentTool then setS("comprando o chip " .. Config.raidType .. " com beli/fragments...") end
-    local res = invoke("RaidsNpc", "Select", Config.raidType)
-    chipBuyRetryAt = os.clock() + 5
+    if not paidWithFruit then
+        -- garante que nao tem fruta na mao atrapalhando compra por beli
+        pcall(function()
+            local h = hum()
+            if h then h:UnequipTools() end
+        end)
+        task.wait(0.15)
+        setS("comprando o chip " .. raidName .. " com beli/fragments...")
+    end
+    local res, all = tryBuyChipRemote(raidName)
     chipInv.t = -1e9
-    task.wait(1.2)
-    if hasChip() then setS("chip comprado!") return end
-    local paymentNote = paymentTool and ("; fruta " .. toolName(paymentTool) .. " ainda nao foi confirmada como paga") or ""
-    setS("nao consegui confirmar a compra (resposta: " .. tostring(res) .. paymentNote .. ")")
-    task.wait(2)
+    task.wait(0.8)
+    -- refresh forcado
+    if hasChip(true) then
+        chipBuyFails = 0
+        setS("chip " .. raidName .. " comprado!")
+        return
+    end
+    -- segunda tentativa so beli (caso fruta tenha falhado silenciosamente)
+    if paidWithFruit then
+        setS("fruta nao confirmou; tentando beli/fragments...")
+        pcall(function()
+            local h = hum()
+            if h then h:UnequipTools() end
+        end)
+        task.wait(0.2)
+        res, all = tryBuyChipRemote(raidName)
+        chipInv.t = -1e9
+        task.wait(0.8)
+        if hasChip(true) then
+            chipBuyFails = 0
+            setS("chip " .. raidName .. " comprado (beli)!")
+            return
+        end
+    end
+    chipBuyFails = chipBuyFails + 1
+    -- backoff progressivo mas nao eterno
+    local waitSec = math.clamp(2 + chipBuyFails * 0.8, 2, 8)
+    chipBuyRetryAt = os.clock() + waitSec
+    local detail = type(all) == "table" and table.concat(all, " | ") or tostring(res)
+    if #detail > 80 then detail = string.sub(detail, 1, 80) .. "..." end
+    setS("compra do chip falhou (tentativa " .. chipBuyFails .. "). Resp: " .. detail .. " — novo try em " .. string.format("%.0f", waitSec) .. "s")
 end, function() return Config.buyChip or Config.raid end)
 
 local raidBtnCache = {t = -1e9, list = {}}
@@ -6016,14 +6291,19 @@ Sched.gameMsg = function(word)
 end
 Sched.raidWork = nil
 local function tryStartRaid(btn, variant, alive, setS, where)
-    local chip = findTool({"microchip"})
+    local chip = findChipTool() or findTool({"microchip", "specialmicrochip", "raidchip"})
     local h = hum()
     if variant == 1 then
         if chip then equipTool(chip) end
-        task.wait(0.5)
+        task.wait(0.45)
+        -- se nao equipou, tenta de novo
+        if chip and chip.Parent ~= lp.Character then
+            equipTool(chip)
+            task.wait(0.3)
+        end
     else
         if h then pcall(function() h:UnequipTools() end) end
-        task.wait(0.5)
+        task.wait(0.35)
     end
     local label = (variant == 1 and "chip na mao" or "chip na mochila") .. " | " .. where .. " | " .. btn:GetFullName()
     setS("Raid: apertando o botao (" .. label .. ")...")
@@ -6045,7 +6325,12 @@ local function tryStartRaid(btn, variant, alive, setS, where)
     task.wait(0.6)
     return false
 end
-regFeature("raid", 40, function() return inRaid() or hasChip() end, function(alive, setS)
+regFeature("raid", 40, function() return inRaid() or hasChip(true) or Config.buyChip end, function(alive, setS)
+    if not inRaid() and not hasChip(true) then
+        setS("aguardando o chip (Auto Buy Chip esta tentando comprar)...")
+        task.wait(0.7)
+        return
+    end
     if inRaid() then
         local list = raidTargets()
         if #list > 0 then
@@ -6564,27 +6849,514 @@ end
 if showSea(3) then
     T.items.Section("Sea 3: espadas de boss")
     local eliteProg, eliteProgAt = 0, 0
-    regFeature("swYama", 35, alwaysTrue, function(alive, setS)
-        if ownsItem("Yama") then setS("voce ja tem a Yama") uiSet("swYama", false) return end
-        detectSea()
-        if SEA ~= 3 then setS("a Yama so existe no Sea 3 (Hydra Island)") task.wait(2) return end
-        if os.clock() - eliteProgAt > 10 then
+    -- ========== STACK FARMING: YAMA / TUSHITA / CDK ==========
+    local eliteProg, eliteProgAt = 0, 0
+    local function getEliteProgress()
+        if os.clock() - eliteProgAt > 8 then
             eliteProgAt = os.clock()
             local p = invoke("EliteHunter", "Progress")
             if type(p) == "number" then eliteProg = p end
         end
-        if eliteProg >= 30 then
-            setS("30 Elites concluidos! Puxe a Yama no altar (Hydra Island) manualmente")
+        return eliteProg
+    end
+
+    local function goHydraTemple(alive, setS)
+        setS("indo para Hydra Island (cascata / templo secreto)...")
+        local hydra = locationPos("hydra") or locationPos("hydraisland")
+        if hydra then
+            moveTo(CFrame.new(hydra + Vector3.new(0, 20, 0)), Config.tweenSpeed, alive)
+        end
+        -- procura a cascata / entrada do templo
+        local best, bestD
+        local function scan(root)
+            if not root then return end
+            for _, o in ipairs(root:GetDescendants()) do
+                local n = norm(o.Name)
+                if (string.find(n, "waterfall", 1, true) or string.find(n, "secret", 1, true)
+                    or string.find(n, "temple", 1, true) or string.find(n, "yama", 1, true))
+                    and (o:IsA("BasePart") or o:IsA("Model")) then
+                    local p = o:IsA("BasePart") and o or o:FindFirstChildWhichIsA("BasePart", true)
+                    if p then
+                        local rp = root()
+                        local d = rp and (p.Position - rp.Position).Magnitude or 0
+                        if not bestD or d < bestD then best, bestD = p, d end
+                    end
+                end
+            end
+        end
+        pcall(function()
+            local r = root()
+            if not r then return end
+            scan(workspace)
+        end)
+        if best then
+            moveTo(CFrame.new(best.Position + Vector3.new(0, 4, 0)), Config.tweenSpeed, alive)
+        elseif hydra then
+            -- ponto tipico da cascata na Hydra (aprox)
+            moveTo(CFrame.new(hydra + Vector3.new(-80, 5, 40)), Config.tweenSpeed, alive)
+        end
+        task.wait(0.3)
+        -- tenta quebrar porta / atravessar
+        pcall(function()
+            local char = lp.Character
+            local tool = char and char:FindFirstChildOfClass("Tool")
+            if tool then tool:Activate() end
+        end)
+        -- flash step / skills se existirem
+        pcall(function()
+            if VIM then
+                VIM:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
+                task.wait(0.05)
+                VIM:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
+            end
+        end)
+        return true
+    end
+
+    local function killGhostsInTemple(alive, setS)
+        setS("matando Ghosts / Zumbis do templo...")
+        local names = {"ghost", "zombie", "revenant", "spirit"}
+        local t0 = os.clock()
+        while alive() and os.clock() - t0 < 90 do
+            local list = targetsByNames(names, {"Enemies", "Characters"})
+            if #list == 0 then
+                -- tambem pega qualquer mob perto
+                local near = {}
+                local r = root()
+                if r then
+                    local en = workspace:FindFirstChild("Enemies")
+                    if en then
+                        for _, m in ipairs(en:GetChildren()) do
+                            local h = m:FindFirstChildOfClass("Humanoid")
+                            local p = m:FindFirstChild("HumanoidRootPart")
+                            if h and p and h.Health > 0 and (p.Position - r.Position).Magnitude < 120 then
+                                near[#near + 1] = {mdl = m, part = p, hum = h}
+                            end
+                        end
+                    end
+                end
+                if #near == 0 then return true end
+                list = near
+            end
+            local best = nearestOf(list)
+            if best then
+                ActiveCombatMob = best.mdl.Name
+                engage(best, alive, Config.farmDist or 14, false, Config.tweenSpeed, 25)
+            else
+                break
+            end
+            task.wait(0.2)
+        end
+        return true
+    end
+
+    local function pullYamaSword(alive, setS)
+        setS("clicando na Yama no altar (infinito ate pegar)...")
+        local t0 = os.clock()
+        while alive() and os.clock() - t0 < 120 do
+            if ownsItem("Yama") then return true end
+            -- procura a espada / altar
+            local swordPart
+            for _, o in ipairs(workspace:GetDescendants()) do
+                local n = norm(o.Name)
+                if (string.find(n, "yama", 1, true) or string.find(n, "cursedkatana", 1, true)
+                    or string.find(n, "swordstone", 1, true) or string.find(n, "pull", 1, true))
+                    and (o:IsA("BasePart") or o:IsA("Model") or o:IsA("ProximityPrompt") or o:IsA("ClickDetector")) then
+                    local p = o:IsA("BasePart") and o or (o:FindFirstChildWhichIsA("BasePart", true) or o.Parent)
+                    if p and p:IsA("BasePart") then
+                        swordPart = p
+                        break
+                    end
+                end
+            end
+            if swordPart then
+                moveTo(CFrame.new(swordPart.Position + Vector3.new(0, 3, 2)), Config.tweenSpeed, alive)
+                task.wait(0.15)
+            end
+            -- click / prompt / remote
+            pcall(function()
+                local r = root()
+                if r and swordPart then
+                    local model = swordPart:FindFirstAncestorOfClass("Model") or swordPart
+                    firePrompts(model)
+                    if fireclickdetector then
+                        for _, d in ipairs(model:GetDescendants()) do
+                            if d:IsA("ClickDetector") then pcall(fireclickdetector, d) end
+                        end
+                    end
+                end
+            end)
+            clickUi({"pull", "yama", "claim", "take", "pegar", "aceitar", "yes", "sim"}, true)
+            -- VirtualUser click no centro
+            pcall(function()
+                if VIM and swordPart and workspace.CurrentCamera then
+                    local sp = workspace.CurrentCamera:WorldToViewportPoint(swordPart.Position)
+                    VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, true, game, 1)
+                    task.wait(0.04)
+                    VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, false, game, 1)
+                end
+            end)
+            pcall(function()
+                invoke("PullYama")
+                invoke("ClaimYama")
+                invoke("Yama", "Pull")
+            end)
+            task.wait(0.35)
+            if ownsItem("Yama") then return true end
+        end
+        return ownsItem("Yama")
+    end
+
+    -- Auto Yama simples (so elites, como antes)
+    regFeature("swYama", 35, alwaysTrue, function(alive, setS)
+        if ownsItem("Yama") then setS("voce ja tem a Yama") uiSet("swYama", false) return end
+        detectSea()
+        if SEA ~= 3 then setS("a Yama so existe no Sea 3") task.wait(2) return end
+        local prog = getEliteProgress()
+        if prog >= 30 then
+            setS("30/30 Elites! Ative Auto Yama (Full) para puxar no templo")
+            return
+        end
+        eliteStep(alive, function(t) setS("Elites: " .. prog .. "/30 | " .. t) end)
+    end)
+
+    -- Auto Yama FULL: elites + templo + ghosts + click infinito + desliga
+    regFeature("swYamaFull", 40, alwaysTrue, function(alive, setS)
+        if ownsItem("Yama") then
+            setS("Yama obtida! desligando Auto Yama Full")
+            uiSet("swYamaFull", false)
             uiSet("swYama", false)
             return
         end
-        eliteStep(alive, function(t) setS("Elites: " .. eliteProg .. "/30 | " .. t) end)
+        detectSea()
+        if SEA ~= 3 then setS("Yama: precisa estar no Sea 3") task.wait(2) return end
+        local prog = getEliteProgress()
+        if prog < 30 then
+            eliteStep(alive, function(t) setS("Yama Full | Elites " .. prog .. "/30 | " .. t) end)
+            return
+        end
+        setS("Yama Full | 30/30 → templo Hydra")
+        goHydraTemple(alive, setS)
+        if not alive() then return end
+        killGhostsInTemple(alive, setS)
+        if not alive() then return end
+        if pullYamaSword(alive, setS) then
+            setS("Yama obtida com sucesso!")
+            uiSet("swYamaFull", false)
+            uiSet("swYama", false)
+        end
     end)
-    T.items.Feature("Yama (30 Elite Hunters)", "swYama", "grind")
+
+    -- Tushita FULL
+    -- Coordenadas aproximadas das 5 tochas no Floating Turtle (ordem tipica)
+    local TUSHITA_TORCHES = {
+        Vector3.new(-1320, 30, -450),   -- bridge arch (approx - script procura por nome tambem)
+        Vector3.new(-1180, 25, -380),
+        Vector3.new(-1100, 40, -520),
+        Vector3.new(-1250, 15, -600),
+        Vector3.new(-1050, 35, -480),
+    }
+    local function findTorches()
+        local found = {}
+        for _, o in ipairs(workspace:GetDescendants()) do
+            local n = norm(o.Name)
+            if (string.find(n, "torch", 1, true) or string.find(n, "holytorch", 1, true))
+                and (o:IsA("BasePart") or o:IsA("Model") or o:IsA("ProximityPrompt")) then
+                local p = o:IsA("BasePart") and o or o:FindFirstChildWhichIsA("BasePart", true)
+                if p then found[#found + 1] = p end
+            end
+        end
+        return found
+    end
+    local function lightTorches(alive, setS)
+        setS("acendendo as 5 tochas (Holy Torch)...")
+        -- equipa Holy Torch se tiver
+        pcall(function()
+            local bag = lp:FindFirstChild("Backpack")
+            if bag then
+                for _, t in ipairs(bag:GetChildren()) do
+                    if string.find(norm(t.Name), "holytorch", 1, true) or string.find(norm(t.Name), "holy torch", 1, true) then
+                        local h = hum()
+                        if h then h:EquipTool(t) end
+                        break
+                    end
+                end
+            end
+        end)
+        local torches = findTorches()
+        local targets = {}
+        if #torches >= 3 then
+            for _, p in ipairs(torches) do targets[#targets + 1] = p.Position end
+        else
+            for _, v in ipairs(TUSHITA_TORCHES) do targets[#targets + 1] = v end
+        end
+        for i, pos in ipairs(targets) do
+            if not alive() then return false end
+            setS("tocha " .. i .. "/" .. #targets)
+            moveTo(CFrame.new(pos + Vector3.new(0, 4, 0)), math.max(Config.tweenSpeed, 350), alive)
+            task.wait(0.2)
+            pcall(function()
+                local near = findTorches()
+                for _, p in ipairs(near) do
+                    if (p.Position - pos).Magnitude < 40 then
+                        local model = p:FindFirstAncestorOfClass("Model") or p
+                        firePrompts(model)
+                        if fireclickdetector then
+                            for _, d in ipairs(model:GetDescendants()) do
+                                if d:IsA("ClickDetector") then pcall(fireclickdetector, d) end
+                            end
+                        end
+                    end
+                end
+            end)
+            clickUi({"light", "torch", "acender", "yes", "sim"}, true)
+            pcall(function()
+                if VIM then
+                    VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                    task.wait(0.05)
+                    VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                end
+            end)
+            task.wait(0.25)
+        end
+        return true
+    end
+
+    local function killLongma(alive, setS)
+        setS("procurando / matando Longma...")
+        local t0 = os.clock()
+        while alive() and os.clock() - t0 < 120 do
+            if ownsItem("Tushita") then return true end
+            local list = targetsByNames({"longma"}, {"Enemies"})
+            if #list == 0 then
+                -- porta do hideout perto dos Fishman
+                local fish = locationPos("fishman") or locationPos("floatingturtle") or locationPos("turtle")
+                if fish then
+                    moveTo(CFrame.new(fish + Vector3.new(0, 10, 0)), Config.tweenSpeed, alive)
+                end
+                task.wait(0.5)
+            else
+                local best = nearestOf(list)
+                if best then
+                    ActiveCombatMob = best.mdl.Name
+                    engage(best, alive, Config.bossHeight or 20, true, Config.tweenSpeed, 50)
+                end
+            end
+            task.wait(0.3)
+        end
+        return ownsItem("Tushita")
+    end
+
+    regFeature("swTushita", 35, alwaysTrue, function(alive, setS)
+        if ownsItem("Tushita") then setS("voce ja tem a Tushita") uiSet("swTushita", false) return end
+        detectSea()
+        if SEA ~= 3 then setS("Tushita so no Sea 3") task.wait(2) return end
+        setS("Tushita: use Tushita (Full) — precisa de rip_indra vivo + tochas")
+        task.wait(2)
+    end)
+
+    regFeature("swTushitaFull", 40, alwaysTrue, function(alive, setS)
+        if ownsItem("Tushita") then
+            setS("Tushita obtida! desligando")
+            uiSet("swTushitaFull", false)
+            uiSet("swTushita", false)
+            return
+        end
+        detectSea()
+        if SEA ~= 3 then setS("Tushita Full: Sea 3 necessario") task.wait(2) return end
+        local lvl = getLevel()
+        if lvl < 2000 then
+            setS("Tushita precisa Level 2000+ (atual: " .. lvl .. ")")
+            task.wait(2)
+            return
+        end
+        -- verifica se Indra esta vivo
+        local indraList = targetsByNames({"ripindra", "indra"}, {"Enemies"})
+        if #indraList == 0 then
+            setS("Tushita Full: rip_indra precisa estar VIVO no servidor (God's Chalice). Aguardando...")
+            task.wait(2)
+            return
+        end
+        setS("Indra vivo → templo Hydra / portal Tushita")
+        goHydraTemple(alive, setS)
+        if not alive() then return end
+        killGhostsInTemple(alive, setS)
+        if not alive() then return end
+        -- tenta entrar no portal brilhante
+        setS("entrando no portal do templo (Floating Turtle)...")
+        pcall(function()
+            for _, o in ipairs(workspace:GetDescendants()) do
+                local n = norm(o.Name)
+                if string.find(n, "portal", 1, true) or string.find(n, "gate", 1, true) or string.find(n, "glow", 1, true) then
+                    local p = o:IsA("BasePart") and o or o:FindFirstChildWhichIsA("BasePart", true)
+                    if p and root() and (p.Position - root().Position).Magnitude < 200 then
+                        moveTo(CFrame.new(p.Position), Config.tweenSpeed, alive)
+                        firePrompts(o:FindFirstAncestorOfClass("Model") or o)
+                        break
+                    end
+                end
+            end
+        end)
+        task.wait(1.5)
+        lightTorches(alive, setS)
+        if not alive() then return end
+        if killLongma(alive, setS) then
+            setS("Tushita obtida!")
+            uiSet("swTushitaFull", false)
+            uiSet("swTushita", false)
+        end
+    end)
+
+    -- CDK: verifica pre-reqs e tenta Crypt Master + trials basicos
+    local function swordMastery(name)
+        -- tenta ler mastery do tool
+        local tool = findTool({norm(name)})
+        if tool then
+            local m = tool:GetAttribute("Mastery") or tool:GetAttribute("Level")
+            if type(m) == "number" then return m end
+            local v = tool:FindFirstChild("Level") or tool:FindFirstChild("Mastery")
+            if v and v:IsA("ValueBase") then return v.Value end
+        end
+        -- fallback via remote / data
+        local ok, res = pcall(function() return invoke("GetMastery", name) end)
+        if ok and type(res) == "number" then return res end
+        return 0
+    end
+
+    regFeature("swCDK", 45, alwaysTrue, function(alive, setS)
+        if ownsItem("Cursed Dual Katana") then
+            setS("CDK obtida! desligando")
+            uiSet("swCDK", false)
+            uiSet("swCDKFull", false)
+            return
+        end
+        detectSea()
+        if SEA ~= 3 then setS("CDK so no Sea 3") task.wait(2) return end
+        local lvl = getLevel()
+        if lvl < 2200 then
+            setS("CDK precisa Level 2200+ (atual: " .. lvl .. ")")
+            task.wait(2)
+            return
+        end
+        if not ownsItem("Yama") or not ownsItem("Tushita") then
+            setS("CDK precisa de Yama + Tushita no inventario")
+            task.wait(2)
+            return
+        end
+        local ym = swordMastery("Yama")
+        local tm = swordMastery("Tushita")
+        if ym < 350 or tm < 350 then
+            setS(string.format("Mastery: Yama %d/350 | Tushita %d/350 — farme mastery primeiro", ym, tm))
+            task.wait(2)
+            return
+        end
+        setS("CDK: indo ao Crypt Master (Floating Turtle / atras da Mansion)...")
+        local turtle = locationPos("floatingturtle") or locationPos("turtle") or locationPos("mansion")
+        if turtle then
+            moveTo(CFrame.new(turtle + Vector3.new(0, 40, 0)), Config.tweenSpeed, alive)
+        end
+        local npc = approachNPC({"cryptmaster", "crypt", "alucard"}, {"floatingturtle", "turtle", "mansion"}, alive, setS, "o Crypt Master", 12)
+        if npc then
+            firePrompts(npc:FindFirstAncestorOfClass("Model") or npc)
+            clickUi({"enter", "yes", "sim", "accept", "crypt", "open"}, true)
+            task.wait(0.5)
+        end
+        -- tenta interagir com scrolls
+        pcall(function()
+            for _, o in ipairs(workspace:GetDescendants()) do
+                local n = norm(o.Name)
+                if string.find(n, "scroll", 1, true) or string.find(n, "yama", 1, true) or string.find(n, "tushita", 1, true) then
+                    local p = o:IsA("BasePart") and o or o:FindFirstChildWhichIsA("BasePart", true)
+                    if p and root() and (p.Position - root().Position).Magnitude < 80 then
+                        moveTo(CFrame.new(p.Position + Vector3.new(0, 3, 0)), Config.tweenSpeed, alive)
+                        firePrompts(o:FindFirstAncestorOfClass("Model") or o)
+                        clickUi({"read", "start", "trial", "yes", "sim"}, true)
+                    end
+                end
+            end
+        end)
+        -- boss final cursed skeleton
+        local skel = targetsByNames({"cursedskeleton", "skeleton", "alucard"}, {"Enemies"})
+        if #skel > 0 then
+            setS("CDK: matando Cursed Skeleton (use Yama ou Tushita)...")
+            -- equipa Yama/Tushita
+            pcall(function()
+                local bag = lp:FindFirstChild("Backpack")
+                if bag then
+                    for _, t in ipairs(bag:GetChildren()) do
+                        local n = norm(t.Name)
+                        if n == "yama" or n == "tushita" then
+                            local h = hum()
+                            if h then h:EquipTool(t) end
+                            break
+                        end
+                    end
+                end
+            end)
+            local best = nearestOf(skel)
+            if best then
+                ActiveCombatMob = best.mdl.Name
+                engage(best, alive, Config.bossHeight or 20, true, Config.tweenSpeed, 60)
+            end
+        else
+            setS("CDK: complete os 6 trials dos scrolls (Yama x3 + Tushita x3). Script auxilia no Crypt e no boss final.")
+            task.wait(1.5)
+        end
+        if ownsItem("Cursed Dual Katana") then
+            uiSet("swCDK", false)
+            uiSet("swCDKFull", false)
+        end
+    end)
+
+    -- CDK Fully: se faltar Yama/Tushita, roda os fulls primeiro, depois CDK
+    regFeature("swCDKFull", 50, alwaysTrue, function(alive, setS)
+        if ownsItem("Cursed Dual Katana") then
+            setS("CDK Fully concluido!")
+            uiSet("swCDKFull", false)
+            uiSet("swCDK", false)
+            return
+        end
+        detectSea()
+        if SEA ~= 3 then setS("CDK Fully: Sea 3") task.wait(2) return end
+        if not ownsItem("Yama") then
+            setS("CDK Fully → obtendo Yama primeiro...")
+            uiSet("swYamaFull", true)
+            -- executa um tick do yama full inline
+            if not Config.swYamaFull then Config.swYamaFull = true end
+            task.wait(0.5)
+            return
+        end
+        if not ownsItem("Tushita") then
+            setS("CDK Fully → obtendo Tushita primeiro (precisa Indra vivo)...")
+            if not Config.swTushitaFull then Config.swTushitaFull = true end
+            task.wait(0.5)
+            return
+        end
+        local ym = swordMastery("Yama")
+        local tm = swordMastery("Tushita")
+        if ym < 350 or tm < 350 then
+            setS(string.format("CDK Fully: mastery Yama %d | Tushita %d (precisa 350 cada). Farma mastery com as espadas.", ym, tm))
+            task.wait(2)
+            return
+        end
+        -- repassa pro CDK normal
+        setS("CDK Fully: pre-reqs OK → Crypt Master / trials")
+        -- força tick do CDK
+        if not Config.swCDK then Config.swCDK = true end
+    end)
+
+    T.items.Section("Stack Farming (Yama / Tushita / CDK)")
+    T.items.Feature("Auto Yama (30 Elites)", "swYama", "grind")
+    T.items.Feature("Auto Yama (Full) — templo + puxar", "swYamaFull", "grind")
+    T.items.Feature("Auto Tushita", "swTushita", "grind")
+    T.items.Feature("Auto Tushita (Full) — tochas + Longma", "swTushitaFull", "grind")
+    T.items.Feature("Auto CDK", "swCDK", "grind")
+    T.items.Feature("Auto CDK (Fully) — Yama+Tushita+CDK", "swCDKFull", "grind")
+    T.items.Note("Yama Full: faz 30 Elite Hunters, vai na cascata da Hydra, mata ghosts e clica na espada ate pegar (desliga sozinho).\nTushita Full: precisa rip_indra VIVO no server; entra no portal, acende 5 tochas e mata Longma (desliga sozinho).\nCDK Fully: se faltar Yama/Tushita, pega primeiro; depois Crypt Master + trials. Trials manuais (dano/haze/etc) ainda precisam de ajuda em alguns passos.")
     track("Yama")
-    for _, h in ipairs(HUNT[3]) do huntFeature(h) end
+    track("Tushita")
     track("Cursed Dual Katana")
-    T.items.Note("Cursed Dual Katana (CDK): Yama e Tushita sao pre-requisitos obrigatorios e devem estar no inventario antes de iniciar. O Auto CDK ainda nao esta implementado neste arquivo.")
+    for _, h in ipairs(HUNT[3]) do huntFeature(h) end
 end
 if mySea == 0 or mySea == 1 then for _, it in ipairs(SHOP[1]) do track(it.inv) end end
 
@@ -6650,7 +7422,7 @@ end)()
 ;(function()
 local berryDone, noneSince, visited = {}, nil, {}
 local BG = {"farm", "chest", "bones", "cake", "cakeQuest", "elite", "hopBeard", "bartilo", "citizen", "saber", "sea2Quest", "sea3Quest",
-    "raceV2", "raceV3", "autoBoat", "swYama", "swTushita", "swHallow", "swCanvander", "swTrident", "swBuddy", "swDagger", "swTwin", "swPole", "swFlail", "swGravity", "swDragonTrident", "swRengoku"}
+    "raceV2", "raceV3", "autoBoat", "swYama", "swYamaFull", "swTushita", "swTushitaFull", "swCDK", "swCDKFull", "swHallow", "swCanvander", "swTrident", "swBuddy", "swDagger", "swTwin", "swPole", "swFlail", "swGravity", "swDragonTrident", "swRengoku"}
 local function grinding()
     for _, k in ipairs(BG) do
         if Config[k] then return true end
@@ -6743,7 +7515,7 @@ end)()
 
 --==================== ABAS ====================
 T.cfg.Section("Nova Fast Attack")
-T.cfg.Slider("Intervalo do ataque (s)", "Padrão 0.02s; mínimo 0.02s. Valores menores podem ser limitados pelo servidor.", 0.02, 0.2, "atkDelay")
+T.cfg.Slider("Intervalo do ataque (s)", "Padrão 0.045s (estável no Potassium). Abaixo de 0.03 pode buguar. Bones/Katakuri usam no mínimo 0.05.", 0.03, 0.15, "atkDelay")
 T.cfg.Slider("Alcance do Nova (studs)", "Mobs dentro desse raio levam o golpe.", 20, 120, "novaRange")
 T.cfg.Slider("Max. de mobs por golpe", "Quantos mobs o Nova acerta de uma vez.", 1, 20, "novaTargets")
 T.cfg.Section("Farm")
@@ -7539,7 +8311,7 @@ end
 --==================== CAPIVARA v7.1 ADD-ON (integrado ao script; nao cole separado) ====================
 ;(function()
 local DISCORD_LINK = "https://discord.gg/SEU_CONVITE" -- troque pelo seu convite
-VERSION = "v7.1"
+VERSION = "v7.3.2-RaidFix"
 local Debris = game:GetService("Debris")
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 local GOLD, GOLD2, CHAMP = rgb(155, 104, 255), rgb(102, 63, 203), rgb(225, 213, 255)
