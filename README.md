@@ -1,5 +1,5 @@
 --// CAPIVARA HUB v7.3 STACK - Blox Fruits (Yama / Tushita / CDK + fixes)
--- v7.2: FaAst Attack estável, Submerged exit, Bones/Katakuri
+-- v7.2: Fast Attack estável, Submerged exit, Bones/Katakuri
 -- v7.3: Auto Yama full, Auto Tushita full, Auto CDK + CDK Fully (stack farming)
 -- v7.4: UI estilo Maru Hub (dark navy + azul) + Fast Attack reforçado
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -20,8 +20,21 @@ local lp = Players.LocalPlayer
 local VIM = nil
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
+-- Detecta mobile (tela pequena ou touch sem teclado)
+local function isMobileDevice()
+    local ok, touch = pcall(function() return UIS.TouchEnabled end)
+    local ok2, kb = pcall(function() return UIS.KeyboardEnabled end)
+    local cam = workspace.CurrentCamera
+    local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    local small = math.min(vp.X, vp.Y) < 700 or vp.X < 900
+    if ok and touch and not (ok2 and kb) then return true end
+    if small and ok and touch then return true end
+    return small and vp.X < 800
+end
+local IS_MOBILE = isMobileDevice()
+
 local NAME = "Capivara Hub"
-local VERSION = "v7.4-UI"
+local VERSION = "v7.4.1-Mobile"
 local CFG_FILE = "OrionHub_config.json"
 local BTN = {b64 = {
     "iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAYAAAA5ZDbSAABrgUlEQVR42t39d7xnVXX/jz/33qe82+1t7vQ+zNA7CArYwQYqRCNq7GhMNMbkk4",
@@ -430,6 +443,10 @@ pcall(function()
         end
     end
 end)
+-- Mobile: forca layout compacto automaticamente
+if IS_MOBILE then
+    Config.compact = true
+end
 -- Preferencias aplicadas do JSON Maru fornecido.
 Config.uiTheme, Config.uiLanguage, Config.windowPreset = "Maru", "", "Default"
 Config.windowZoom, Config.windowW, Config.windowH = 1.4955401262104758, 820, 563
@@ -569,11 +586,19 @@ local main
 do
     local cam0 = workspace.CurrentCamera
     local vp = cam0 and cam0.ViewportSize or Vector2.new(1280, 720)
-    local W = math.min(740, vp.X - 20)
-    local H = math.min(520, vp.Y - 20)
+    local W, H
+    if IS_MOBILE then
+        -- Mobile: compacto, nao cobre a tela inteira
+        W = math.min(340, math.max(280, vp.X - 24))
+        H = math.min(420, math.max(320, vp.Y - 80))
+    else
+        -- PC: janela grande
+        W = math.min(780, vp.X - 40)
+        H = math.min(540, vp.Y - 40)
+    end
     main = new("Frame", {
         Size = UDim2.fromOffset(W, H), Position = UDim2.new(0.5, -W / 2, 0.5, -H / 2),
-        BackgroundColor3 = C.bg, BackgroundTransparency = 0.12, BorderSizePixel = 0,
+        BackgroundColor3 = C.bg, BackgroundTransparency = 0.08, BorderSizePixel = 0,
     }, gui)
 end
 round(main, 14)
@@ -658,11 +683,12 @@ end
 
 -- BOTAO FLUTUANTE (constelacao desenhada; BUTTON_IMAGE opcional)
 do
-    local fb = new("TextButton", {
-        Size = UDim2.fromOffset(54, 54), Position = UDim2.new(0, 16, 0.5, -27), BackgroundColor3 = Color3.fromRGB(18, 10, 11),
+    local local fbSize = IS_MOBILE and 44 or 54
+    fb = new("TextButton", {
+        Size = UDim2.fromOffset(fbSize, fbSize), Position = UDim2.new(0, 12, 0.5, -fbSize/2), BackgroundColor3 = Color3.fromRGB(18, 20, 28),
         Text = "", AutoButtonColor = false, ZIndex = 50, ClipsDescendants = true,
     }, gui)
-    round(fb, 27)
+    round(fb, fbSize/2)
     new("UIStroke", {Thickness = 2, Color = C.acc}, fb)
     new("UIGradient", {
         Color = ColorSequence.new(Color3.fromRGB(50, 25, 80), Color3.fromRGB(15, 10, 20)), Rotation = 60,
@@ -8763,38 +8789,49 @@ end
 local function applyLayout()
     local cam = workspace.CurrentCamera
     local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+    -- re-detecta mobile se a tela mudou (ex: rotacao)
+    IS_MOBILE = isMobileDevice()
     local W, H
-    if Config.compact then
-        W, H = math.min(560, vp.X - 16), math.min(420, vp.Y - 16)
+    if IS_MOBILE or Config.compact then
+        -- Mobile / compact: pequeno e centralizado, sobra tela em volta
+        W = math.min(Config.compact and 360 or 320, math.max(260, vp.X - 28))
+        H = math.min(Config.compact and 440 or 400, math.max(300, vp.Y - 90))
+        if vp.Y < 500 then H = math.min(H, vp.Y - 60) end
     else
-        W, H = math.min(820, vp.X - 16), math.min(560, vp.Y - 16)
+        -- PC: janela grande
+        W = math.min(800, vp.X - 40)
+        H = math.min(560, vp.Y - 40)
     end
     main.Size = UDim2.fromOffset(W, H)
     main.Position = UDim2.new(0.5, -W / 2, 0.5, -H / 2)
-    local narrow = Config.compact or W < 600
+    local narrow = IS_MOBILE or Config.compact or W < 520
+    -- header mais baixo no mobile
+    if top then top.Size = UDim2.new(1, 0, 0, narrow and 44 or 54) end
     -- abas no topo
     side.Visible = true
-    side.Size = UDim2.new(1, -20, 0, narrow and 34 or 38)
-    side.Position = UDim2.fromOffset(10, 56)
-    content.Size = UDim2.new(1, -20, 1, narrow and -100 or -108)
-    content.Position = UDim2.fromOffset(10, narrow and 92 or 98)
+    side.Size = UDim2.new(1, -16, 0, narrow and 30 or 38)
+    side.Position = UDim2.fromOffset(8, narrow and 44 or 56)
+    content.Size = UDim2.new(1, -16, 1, narrow and -80 or -108)
+    content.Position = UDim2.fromOffset(8, narrow and 76 or 98)
     if sideProfile then sideProfile.Visible = false end
-    local tabW = narrow and 86 or 108
+    local tabW = narrow and 72 or 108
     for _, t in ipairs(tabs) do
-        t.btn.Size = UDim2.fromOffset(tabW, narrow and 26 or 30)
-        t.btn.TextSize = narrow and 10 or 12
+        t.btn.Size = UDim2.fromOffset(tabW, narrow and 24 or 30)
+        t.btn.TextSize = narrow and 9 or 12
         t.btn.TextTruncate = Enum.TextTruncate.AtEnd
         t.btn.TextXAlignment = Enum.TextXAlignment.Center
     end
     if narrow then
-        searchBox.Size = UDim2.fromOffset(100, 28)
-        searchBox.Position = UDim2.new(1, -306, 0, 13)
+        searchBox.Size = UDim2.fromOffset(80, 26)
+        searchBox.Position = UDim2.new(1, -250, 0, 11)
+        if mainScale then mainScale.Scale = (vp.X < 400) and 0.92 or 1 end
     else
         searchBox.Size = UDim2.fromOffset(140, 28)
         searchBox.Position = UDim2.new(1, -354, 0, 13)
+        if mainScale then mainScale.Scale = 1 end
     end
-    badge.Visible = not narrow
-    perf.Visible = not narrow
+    if badge then badge.Visible = not narrow end
+    if perf then perf.Visible = not narrow end
 end
 do
     local cam = workspace.CurrentCamera
