@@ -4075,10 +4075,11 @@ local CAKE_MOBS = {cookiecrafter = true, cakeguard = true, bakingstaff = true, h
 local lastSpawnTry = 0
 local function cakeBossStep(alive, setS)
     if Config.ignoreKat then return false end
-    local list = targetsByNames({"cakeprince"}, {"Enemies"})
+    local list = targetsByNames({"cakeprince", "doughking"}, {"Enemies"})
     if #list > 0 then
         local best = nearestOf(list)
-        setS("Cake Prince (Katakuri) apareceu! atacando...")
+        local nm = best and best.mdl and best.mdl.Name or "Cake Prince"
+        setS(nm .. " apareceu! atacando...")
         engage(best, alive, Config.bossHeight, false, Config.tweenSpeed, 40)
         return true
     end
@@ -4263,9 +4264,13 @@ local function farmStepFor(skey, pick, fallback)
 
     if hasQuest then
         local right = (XS.acceptedKey == key)
-        if not right and info.text ~= "" and string.find(string.lower(info.text), string.lower(nameMon), 1, true) then
-            right = true
-            XS.acceptedKey = key
+        if not right and info.text ~= "" then
+            local tlow = string.lower(info.text)
+            if string.find(tlow, string.lower(nameMon), 1, true)
+                or string.find(tlow, string.lower(mon), 1, true) then
+                right = true
+                XS.acceptedKey = key
+            end
         end
         if not right then
             -- quest de origem desconhecida (ou de outro idioma): abandona UMA vez; se continuar, assume que e a nossa
@@ -4337,24 +4342,427 @@ local function pickSet(set)
     end
 end
 regFeature("farm", 60, alwaysTrue, farmStepFor("farm", xRow, function(a, sS) questStep("farm", {useQuest = true}, a, sS) end))
-local BONES_STEP = farmStepFor("bones", pickSet(BONES_MOBS), function(a, sS)
-    questStep("bones", {useQuest = true, loc = {"haunted"}, filter = function(n) return BONES_MOBS[n] == true end}, a, sS)
+-- helpers compartilhados Cake Land (usados por cakeQuest)
+local function cakeLandCenter()
+    return locationPos("cakeland") or locationPos("cake") or locationPos("porttown")
+        or Vector3.new(-2100, 70, -12400)
+end
+local function cakeMobList(preferredName)
+    local out, seen = {}, {}
+    local en = workspace:FindFirstChild("Enemies")
+    if not en then return out end
+    local prefer = preferredName and norm(preferredName) or ""
+    local aliases = {
+        cookiecrafter = true, cakeguard = true, bakingstaff = true, headbaker = true,
+        cookcrafter = true, cakequard = true,
+    }
+    for _, e in ipairs(en:GetChildren()) do
+        local nm = norm((string.gsub(e.Name, "%s*%[.-%]%s*", "")))
+        -- nunca pega o boss aqui (Cake Prince / Dough King / Cake Queen)
+        if string.find(nm, "prince", 1, true) or string.find(nm, "dough", 1, true)
+            or string.find(nm, "queen", 1, true) or string.find(nm, "bigmom", 1, true) then
+            -- skip boss
+        else
+            local isCake = aliases[nm] == true or CAKE_MOBS[nm] == true
+            if not isCake then
+                if string.find(nm, "cookie", 1, true) or string.find(nm, "baker", 1, true)
+                    or string.find(nm, "baking", 1, true) or (string.find(nm, "cake", 1, true) and string.find(nm, "guard", 1, true)) then
+                    isCake = true
+                end
+            end
+            if isCake and not seen[e] then
+                local h = e:FindFirstChildOfClass("Humanoid")
+                local p = e:FindFirstChild("HumanoidRootPart")
+                if h and p and h.Health > 0 then
+                    seen[e] = true
+                    local preferMatch = prefer ~= "" and (nm == prefer or string.find(nm, prefer, 1, true) or string.find(prefer, nm, 1, true))
+                    table.insert(out, {m = e, h = h, p = p, prefer = preferMatch == true})
+                end
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.prefer ~= b.prefer then return a.prefer end
+        local r = root()
+        if not r then return false end
+        return (a.p.Position - r.Position).Magnitude < (b.p.Position - r.Position).Magnitude
+    end)
+    return out
+end
+local function cakeQuestRow(level)
+    local list = XQ[3]
+    if not list then return nil end
+    local best
+    for _, r in ipairs(list) do
+        if CAKE_MOBS[norm(r[3])] and level >= r[1] then
+            if not best or r[1] > best[1] then best = r end
+        end
+    end
+    if not best then
+        for _, r in ipairs(list) do
+            if CAKE_MOBS[norm(r[3])] then
+                if not best or r[1] < best[1] then best = r end
+            end
+        end
+    end
+    return best
+end
+local CAKEQ_STATE = {fails = 0, lastAbandon = -1e9, lastKey = nil, acceptedKey = nil}
+table.insert(Sched.cleanups, function(key)
+    if key == "cakeQuest" then
+        CAKEQ_STATE = {fails = 0, lastAbandon = -1e9, lastKey = nil, acceptedKey = nil}
+    end
 end)
-local CAKEQ_STEP = farmStepFor("cakeQuest", pickSet(CAKE_MOBS), function(a, sS)
-    questStep("cakeQuest", {useQuest = true, loc = {"cakeland", "cake"}, filter = function(n) return CAKE_MOBS[n] == true end}, a, sS)
+local function cakeQuestStep(alive, setS)
+    local CS = CAKEQ_STATE
+    local lvl = getLevel()
+    local row = cakeQuestRow(lvl)
+    if not row then
+        setS("Katakuri Quest: tabela Cake Land nao encontrada")
+        task.wait(2)
+        return
+    end
+    local lo, hi, mon, qidx, qname, qpos, mpos, nameMon = row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8]
+    local key = qname .. ":" .. qidx .. ":" .. mon
+    if CS.lastKey ~= key then
+        CS.lastKey = key
+        CS.fails = 0
+        CS.acceptedKey = nil
+    end
+
+    -- boss tem prioridade se nao estiver ignorando
+    if cakeBossStep(alive, setS) then return end
+
+    local info = questScan()
+    local hasQuest = info ~= nil and not (info.tot and info.cur >= info.tot)
+    local textLow = info and string.lower(tostring(info.text or "")) or ""
+    local rightQuest = false
+    if hasQuest then
+        if CS.acceptedKey == key then
+            rightQuest = true
+        else
+            for _, token in ipairs({string.lower(nameMon), string.lower(mon), "cookie", "crafter", "cake guard", "baking", "baker", "staff", "head baker"}) do
+                if textLow ~= "" and string.find(textLow, token, 1, true) then
+                    rightQuest = true
+                    CS.acceptedKey = key
+                    break
+                end
+            end
+        end
+        if not rightQuest and os.clock() - CS.lastAbandon > 20 then
+            CS.lastAbandon = os.clock()
+            setS("Katakuri Quest: quest estranha (" .. tostring(info.text) .. "); abandonando 1x")
+            invoke("AbandonQuest")
+            task.wait(1.2)
+            return
+        end
+        if not rightQuest then
+            rightQuest = true
+            CS.acceptedKey = key
+        end
+    end
+
+    if not hasQuest then
+        local npcPos = qpos or cakeLandCenter()
+        local r = root()
+        if not r then return end
+        local d = (r.Position - npcPos).Magnitude
+        if d > 12 then
+            setS("Katakuri Quest: indo ao NPC " .. qname .. " (" .. math.floor(d) .. "m)")
+            if d > 1200 then
+                flyTween(npcPos + Vector3.new(0, 4, 0), alive)
+            else
+                moveTo(CFrame.new(npcPos + Vector3.new(0, 3, 0)), Config.tweenSpeed, alive)
+            end
+            return
+        end
+        setS("Katakuri Quest: pegando " .. qname .. " #" .. qidx .. " (" .. mon .. ")")
+        invoke("StartQuest", qname, qidx)
+        local got = false
+        for _ = 1, 25 do
+            task.wait(0.08)
+            local i2 = questScan()
+            if i2 and not (i2.tot and i2.cur >= i2.tot) then got = true break end
+        end
+        if got then
+            CS.fails = 0
+            CS.acceptedKey = key
+            setS("Katakuri Quest: aceita; farmando " .. mon)
+        else
+            CS.fails = CS.fails + 1
+            setS("Katakuri Quest: nao confirmou (tentativa " .. CS.fails .. ")")
+            task.wait(1.5)
+            if CS.fails < 4 then return end
+            CS.fails = 0
+            setS("Katakuri Quest: farmando sem quest (NPC nao aceitou)")
+        end
+    end
+
+    local list = cakeMobList(mon)
+    if #list == 0 then
+        local target = mpos or cakeLandCenter()
+        local r = root()
+        if not r then return end
+        local d = (target - r.Position).Magnitude
+        if d > 60 then
+            setS("Katakuri Quest: indo ao spawn de " .. mon .. " (" .. math.floor(d) .. "m)")
+            if d > 1000 then
+                flyTween(target + Vector3.new(0, 8, 0), alive)
+            else
+                moveTo(CFrame.new(target + Vector3.new(0, 6, 0)), Config.tweenSpeed, alive)
+            end
+        else
+            setS("Katakuri Quest: aguardando spawn de " .. mon)
+            local side = (math.floor(os.clock()) % 2 == 0) and 1 or -1
+            moveTo(CFrame.new(target + Vector3.new(side * 35, 8, side * 20)), Config.tweenSpeed, alive)
+            task.wait(0.4)
+        end
+        return
+    end
+
+    local tgt = list[1]
+    local qFake = {name = qname, idx = qidx, mob = tgt.m.Name, req = lo, mpos = mpos}
+    killQuestMobs(qFake, CS, {useQuest = false, loc = {"cakeland", "cake"}}, lvl, alive, setS)
+end
+
+-- Auto Bones dedicado (Haunted Castle): mais estavel que o farm generico
+-- - matching flexivel de nomes (Posessed/Possessed Mummy, etc.)
+-- - prioriza Demonic Soul / Posessed Mummy (mais ossos)
+-- - nao abandona quest em loop
+-- - se nao achar o mob da quest, mata qualquer mob de ossos por perto
+local BONES_STATE = {fails = 0, lastAbandon = -1e9, lastKey = nil, acceptedKey = nil, searchAt = 0}
+table.insert(Sched.cleanups, function(key)
+    if key == "bones" then
+        BONES_STATE = {fails = 0, lastAbandon = -1e9, lastKey = nil, acceptedKey = nil, searchAt = 0}
+    end
 end)
+local function bonesMobList(preferredName)
+    local out, seen = {}, {}
+    local en = workspace:FindFirstChild("Enemies")
+    if not en then return out end
+    local prefer = preferredName and norm(preferredName) or ""
+    -- variantes comuns de spelling do jogo
+    local aliases = {
+        posessedmummy = true, possessedmummy = true, possessedmummy = true,
+        demonicsoul = true, rebornskeleton = true, livingzombie = true,
+    }
+    for _, e in ipairs(en:GetChildren()) do
+        local nm = norm((string.gsub(e.Name, "%s*%[.-%]%s*", "")))
+        local isBone = aliases[nm] == true or BONES_MOBS[nm] == true
+        if not isBone then
+            -- fuzzy: skeleton/zombie/demonic/mummy (evita Soul Reaper e bosses)
+            if not string.find(nm, "reaper", 1, true) and not string.find(nm, "boss", 1, true)
+                and not string.find(nm, "lord", 1, true) and not string.find(nm, "indra", 1, true) then
+                if string.find(nm, "skeleton", 1, true) or string.find(nm, "zombie", 1, true)
+                    or string.find(nm, "demonic", 1, true) or string.find(nm, "mummy", 1, true)
+                    or nm == "demonicsoul" or (string.find(nm, "soul", 1, true) and string.find(nm, "demonic", 1, true)) then
+                    isBone = true
+                end
+            end
+        end
+        if isBone and not seen[e] then
+            local h = e:FindFirstChildOfClass("Humanoid")
+            local p = e:FindFirstChild("HumanoidRootPart")
+            if h and p and h.Health > 0 then
+                seen[e] = true
+                local preferMatch = prefer ~= "" and (nm == prefer or string.find(nm, prefer, 1, true) or string.find(prefer, nm, 1, true))
+                table.insert(out, {m = e, h = h, p = p, prefer = preferMatch == true})
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.prefer ~= b.prefer then return a.prefer end
+        local r = root()
+        if not r then return false end
+        return (a.p.Position - r.Position).Magnitude < (b.p.Position - r.Position).Magnitude
+    end)
+    return out
+end
+local function bonesQuestRow(level)
+    -- Sempre usa a quest de maior drop disponivel pro level (Demonic/Posessed se level alto)
+    local list = XQ[3]
+    if not list then return nil end
+    local best
+    for _, r in ipairs(list) do
+        if BONES_MOBS[norm(r[3])] and level >= r[1] then
+            if not best or r[1] > best[1] then best = r end
+        end
+    end
+    -- player abaixo de 1975: usa a primeira disponivel mesmo assim (NPC ainda da quest em alguns casos)
+    if not best then
+        for _, r in ipairs(list) do
+            if BONES_MOBS[norm(r[3])] then
+                if not best or r[1] < best[1] then best = r end
+            end
+        end
+    end
+    return best
+end
+local function hauntedCenter()
+    return locationPos("haunted") or locationPos("hauntedcastle")
+        or Vector3.new(-9500, 160, 5900)
+end
+local function bonesStep(alive, setS)
+    local BS = BONES_STATE
+    local lvl = getLevel()
+    local row = bonesQuestRow(lvl)
+    if not row then
+        setS("Auto Bones: tabela Haunted nao carregada")
+        task.wait(2)
+        return
+    end
+    local lo, hi, mon, qidx, qname, qpos, mpos, nameMon = row[1], row[2], row[3], row[4], row[5], row[6], row[7], row[8]
+    local key = qname .. ":" .. qidx .. ":" .. mon
+    if BS.lastKey ~= key then
+        BS.lastKey = key
+        BS.fails = 0
+        BS.acceptedKey = nil
+    end
+    local q = {name = qname, idx = qidx, mob = mon, req = lo, mpos = mpos}
+
+    -- Le quest na tela
+    local info = questScan()
+    local hasQuest = info ~= nil and not (info.tot and info.cur >= info.tot)
+    local textLow = info and string.lower(tostring(info.text or "")) or ""
+    local rightQuest = false
+    if hasQuest then
+        if BS.acceptedKey == key then
+            rightQuest = true
+        else
+            -- qualquer quest de ossos / haunted conta como valida
+            for token in pairs({[string.lower(nameMon)] = true, [string.lower(mon)] = true,
+                reborn = true, skeleton = true, zombie = true, demonic = true, soul = true, mummy = true, posessed = true, possessed = true}) do
+                if textLow ~= "" and string.find(textLow, token, 1, true) then
+                    rightQuest = true
+                    BS.acceptedKey = key
+                    break
+                end
+            end
+        end
+        -- so abandona se for claramente outra quest (e no maximo 1x a cada 20s)
+        if not rightQuest and os.clock() - BS.lastAbandon > 20 then
+            BS.lastAbandon = os.clock()
+            setS("Bones: quest estranha na tela (" .. tostring(info.text) .. "); abandonando 1x")
+            invoke("AbandonQuest")
+            task.wait(1.2)
+            return
+        end
+        if not rightQuest then
+            -- nao fica em loop de abandon; assume e tenta farmar ossos
+            rightQuest = true
+            BS.acceptedKey = key
+        end
+    end
+
+    -- Sem quest: vai ao NPC do Haunted e pega
+    if not hasQuest then
+        local npcPos = qpos or hauntedCenter()
+        local r = root()
+        if not r then return end
+        local d = (r.Position - npcPos).Magnitude
+        if d > 12 then
+            setS("Bones: indo ao NPC " .. qname .. " (" .. math.floor(d) .. "m)")
+            if d > 1200 then
+                flyTween(npcPos + Vector3.new(0, 4, 0), alive)
+            else
+                moveTo(CFrame.new(npcPos + Vector3.new(0, 3, 0)), Config.tweenSpeed, alive)
+            end
+            return
+        end
+        setS("Bones: pegando " .. qname .. " #" .. qidx .. " (" .. mon .. ")")
+        invoke("StartQuest", qname, qidx)
+        local got = false
+        for _ = 1, 25 do
+            task.wait(0.08)
+            local i2 = questScan()
+            if i2 and not (i2.tot and i2.cur >= i2.tot) then got = true break end
+        end
+        if got then
+            BS.fails = 0
+            BS.acceptedKey = key
+            setS("Bones: quest aceita; farmando " .. mon)
+        else
+            BS.fails = BS.fails + 1
+            setS("Bones: quest nao confirmada (tentativa " .. BS.fails .. ")")
+            task.wait(1.5)
+            -- depois de varias falhas, tenta matar mobs sem quest (ainda dropa osso)
+            if BS.fails >= 4 then
+                BS.fails = 0
+                setS("Bones: farmando sem quest (NPC nao aceitou)")
+            else
+                return
+            end
+        end
+    end
+
+    -- Tem quest (ou fallback sem quest): mata mobs de osso
+    local list = bonesMobList(mon)
+    if #list == 0 then
+        local target = mpos or hauntedCenter()
+        local r = root()
+        if not r then return end
+        local d = (target - r.Position).Magnitude
+        if d > 60 then
+            setS("Bones: indo ao spawn de " .. mon .. " (" .. math.floor(d) .. "m)")
+            if d > 1000 then
+                flyTween(target + Vector3.new(0, 8, 0), alive)
+            else
+                moveTo(CFrame.new(target + Vector3.new(0, 6, 0)), Config.tweenSpeed, alive)
+            end
+        else
+            setS("Bones: aguardando spawn de " .. mon .. " no Haunted Castle")
+            -- pequena patrulha pra carregar streaming dos mobs
+            local side = (math.floor(os.clock()) % 2 == 0) and 1 or -1
+            moveTo(CFrame.new(target + Vector3.new(side * 40, 8, side * 25)), Config.tweenSpeed, alive)
+            task.wait(0.4)
+        end
+        return
+    end
+
+    -- engaja o melhor alvo (preferencia pelo mob da quest)
+    local tgt = list[1]
+    local qFake = {name = qname, idx = qidx, mob = tgt.m.Name, req = lo, mpos = mpos}
+    -- reutiliza o combate padrao, mas com o nome real do modelo (matching correto)
+    killQuestMobs(qFake, BS, {useQuest = false, loc = {"haunted"}}, lvl, alive, setS)
+end
+
 regFeature("bones", 60, alwaysTrue, function(alive, setS)
     if needSea3(setS, "Auto Bones (Haunted Castle)") then return end
-    BONES_STEP(alive, setS)
+    bonesStep(alive, setS)
 end)
 regFeature("cake", 60, alwaysTrue, function(alive, setS)
     if needSea3(setS, "Auto Katakuri (Cake Land)") then return end
-    questStep("cake", {useQuest = false, loc = {"cakeland", "cake"}, pre = cakeBossStep,
-        filter = function(n) return CAKE_MOBS[n] == true end}, alive, setS)
+    -- sem quest: farma mobs da Cake Land + Cake Prince quando nascer
+    if cakeBossStep(alive, setS) then return end
+    local lvl = getLevel()
+    local row = cakeQuestRow(lvl)
+    local mon = row and row[3] or "Cookie Crafter"
+    local mpos = row and row[7] or nil
+    local list = cakeMobList(mon)
+    if #list == 0 then
+        local target = mpos or cakeLandCenter()
+        local r = root()
+        if not r then return end
+        local d = (target - r.Position).Magnitude
+        if d > 60 then
+            setS("Katakuri: indo a Cake Land (" .. math.floor(d) .. "m)")
+            if d > 1000 then flyTween(target + Vector3.new(0, 8, 0), alive)
+            else moveTo(CFrame.new(target + Vector3.new(0, 6, 0)), Config.tweenSpeed, alive) end
+        else
+            setS("Katakuri: aguardando mobs / Cake Prince")
+            local side = (math.floor(os.clock()) % 2 == 0) and 1 or -1
+            moveTo(CFrame.new(target + Vector3.new(side * 35, 8, side * 20)), Config.tweenSpeed, alive)
+            task.wait(0.35)
+        end
+        return
+    end
+    local tgt = list[1]
+    local qFake = {name = "CakeFarm", idx = 1, mob = tgt.m.Name, req = 0, mpos = mpos}
+    killQuestMobs(qFake, {}, {useQuest = false, loc = {"cakeland", "cake"}}, lvl, alive, setS)
 end)
 regFeature("cakeQuest", 60, alwaysTrue, function(alive, setS)
     if needSea3(setS, "Katakuri Quest (Cake Land)") then return end
-    CAKEQ_STEP(alive, setS)
+    cakeQuestStep(alive, setS)
 end)
 end
 
