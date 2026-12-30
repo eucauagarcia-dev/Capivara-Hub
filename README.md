@@ -1,6 +1,7 @@
 --// CAPIVARA HUB v7.3 STACK - Blox Fruits (Yama / Tushita / CDK + fixes)
--- v7.2: Fast Attack estável, Submerged exit, Bones/Katakuri
+-- v7.2: FaAst Attack estável, Submerged exit, Bones/Katakuri
 -- v7.3: Auto Yama full, Auto Tushita full, Auto CDK + CDK Fully (stack farming)
+-- v7.4: UI estilo Maru Hub (dark navy + azul) + Fast Attack reforçado
 if not game:IsLoaded() then game.Loaded:Wait() end
 
 local Players = game:GetService("Players")
@@ -20,7 +21,7 @@ local VIM = nil
 pcall(function() VIM = game:GetService("VirtualInputManager") end)
 
 local NAME = "Capivara Hub"
-local VERSION = "v7.3.2-RaidFix"
+local VERSION = "v7.4-UI"
 local CFG_FILE = "OrionHub_config.json"
 local BTN = {b64 = {
     "iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAYAAAA5ZDbSAABrgUlEQVR42t39d7xnVXX/jz/33qe82+1t7vQ+zNA7CArYwQYqRCNq7GhMNMbkk4",
@@ -523,10 +524,17 @@ do
 end
 
 local C = {
-    bg = Color3.fromRGB(14, 15, 19), side = Color3.fromRGB(21, 23, 29), card = Color3.fromRGB(30, 33, 41),
-    line = Color3.fromRGB(48, 52, 62), txt = Color3.fromRGB(242, 243, 247), mut = Color3.fromRGB(157, 163, 176),
-    off = Color3.fromRGB(64, 68, 80), acc = Color3.fromRGB(156, 115, 255), acc2 = Color3.fromRGB(104, 73, 196),
-    act = Color3.fromRGB(42, 37, 58),
+    -- Estilo Maru Hub (foto): dark navy + azul
+    bg   = Color3.fromRGB(18, 20, 28),
+    side = Color3.fromRGB(24, 27, 38),
+    card = Color3.fromRGB(28, 32, 45),
+    line = Color3.fromRGB(45, 52, 72),
+    txt  = Color3.fromRGB(235, 240, 255),
+    mut  = Color3.fromRGB(140, 150, 175),
+    off  = Color3.fromRGB(55, 62, 80),
+    acc  = Color3.fromRGB(55, 130, 255),
+    acc2 = Color3.fromRGB(35, 90, 200),
+    act  = Color3.fromRGB(30, 45, 75),
 }
 
 local function new(cls, props, par)
@@ -569,17 +577,17 @@ do
     }, gui)
 end
 round(main, 14)
-new("UIStroke", {Thickness = 1.5, Color = C.acc, Transparency = 0.45}, main)
+new("UIStroke", {Thickness = 1.2, Color = C.acc, Transparency = 0.35}, main)
 local mainScale = new("UIScale", {Scale = 1}, main)
 
 local top = new("Frame", {Size = UDim2.new(1, 0, 0, 54), BackgroundTransparency = 1}, main)
 new("TextLabel", {
-    Size = UDim2.fromOffset(250, 24), Position = UDim2.fromOffset(16, 8), BackgroundTransparency = 1,
-    Text = NAME, TextColor3 = C.txt, Font = Enum.Font.GothamBold, TextSize = 16, TextXAlignment = Enum.TextXAlignment.Left,
+    Size = UDim2.fromOffset(280, 24), Position = UDim2.fromOffset(16, 8), BackgroundTransparency = 1,
+    Text = NAME .. " (Free)", TextColor3 = C.txt, Font = Enum.Font.GothamBold, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Left,
 }, top)
 local infoTop = new("TextLabel", {
-    Size = UDim2.fromOffset(300, 16), Position = UDim2.fromOffset(16, 31), BackgroundTransparency = 1,
-    Text = "Blox Fruit · " .. VERSION, TextColor3 = C.mut, Font = Enum.Font.Gotham, TextSize = 11,
+    Size = UDim2.fromOffset(320, 16), Position = UDim2.fromOffset(16, 31), BackgroundTransparency = 1,
+    Text = "Blox Fruits · " .. VERSION, TextColor3 = C.mut, Font = Enum.Font.Gotham, TextSize = 11,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, top)
 
@@ -844,14 +852,15 @@ end
 
 local function makeSwitch(parent, pos)
     local track = new("TextButton", {
-        Size = UDim2.fromOffset(42, 22), Position = pos, BackgroundColor3 = C.off, Text = "", AutoButtonColor = false,
+        Size = UDim2.fromOffset(44, 24), Position = pos, BackgroundColor3 = C.off, Text = "", AutoButtonColor = false,
     }, parent)
-    round(track, 11)
+    round(track, 12)
+    new("UIStroke", {Thickness = 1, Color = C.line, Transparency = 0.4}, track)
     local knob = new("Frame", {
-        Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(3, 3), BackgroundColor3 = Color3.new(1, 1, 1),
+        Size = UDim2.fromOffset(18, 18), Position = UDim2.fromOffset(3, 3), BackgroundColor3 = Color3.new(1, 1, 1),
         BorderSizePixel = 0,
     }, track)
-    round(knob, 8)
+    round(knob, 9)
     local sw = {btn = track}
     function sw.render(on)
         if Config.lite then
@@ -1875,16 +1884,38 @@ local Nova = {state = "iniciando", swings = 0, targets = 0}
 do
     local Net = {ready = false}
     task.spawn(function()
-        local ok = pcall(function()
-            local modules = RepS:WaitForChild("Modules", 40)
-            local folder = modules and modules:WaitForChild("Net", 40)
-            Net.module = require(folder)
-            Net.reg = folder:WaitForChild("RE/RegisterAttack", 40)
-            Net.hit = folder:WaitForChild("RE/RegisterHit", 40)
-            assert(Net.reg and Net.hit)
-        end)
-        Net.ready = ok
-        if not ok then Nova.state = "remotes de ataque nao encontrados" end
+        local function tryLoad()
+            local modules = RepS:FindFirstChild("Modules") or RepS:WaitForChild("Modules", 8)
+            if not modules then return false end
+            local folder = modules:FindFirstChild("Net") or modules:WaitForChild("Net", 8)
+            if not folder then return false end
+            pcall(function() Net.module = require(folder) end)
+            local pairs_try = {
+                {"RE/RegisterAttack", "RE/RegisterHit"},
+                {"RegisterAttack", "RegisterHit"},
+            }
+            for _, p in ipairs(pairs_try) do
+                local r = folder:FindFirstChild(p[1], true)
+                local h = folder:FindFirstChild(p[2], true)
+                if r and h then
+                    Net.reg, Net.hit = r, h
+                    return true
+                end
+            end
+            if Net.module and type(Net.module.RemoteEvent) == "function" then
+                return true
+            end
+            return false
+        end
+        for _ = 1, 10 do
+            if tryLoad() then
+                Net.ready = true
+                Nova.state = "pronto"
+                return
+            end
+            task.wait(2)
+        end
+        Nova.state = "remotes de ataque nao encontrados"
     end)
 
     local holder, retryAt = nil, 0
@@ -1949,7 +1980,7 @@ do
     local lastHitFire = 0
     local function effectiveDelay()
         -- Bones / Katakuri (cake) precisam de delay um pouco maior pra não bugar no Potassium
-        local d = tonumber(Config.atkDelay) or 0.045
+        local d = tonumber(Config.atkDelay) or 0.05
         if Config.bones or Config.cake or Config.cakeQuest then
             d = math.max(d, 0.05)
         end
@@ -2019,11 +2050,17 @@ do
         if not head then return end
         local hash = tostring(lp.UserId):sub(2, 4) .. tostring(math.floor(now * 1000) % 100000)
         pcall(function()
-            if Net.module and Net.module.RemoteEvent then
-                Net.module:RemoteEvent("RegisterHit", true)
+            if Net.module and type(Net.module.RemoteEvent) == "function" then
+                pcall(function() Net.module:RemoteEvent("RegisterHit", true) end)
             end
-            if Net.reg then Net.reg:FireServer() end
-            if Net.hit then Net.hit:FireServer(head, list, {}, hash) end
+            if Net.reg then pcall(function() Net.reg:FireServer() end) end
+            if Net.hit then
+                -- tenta formato atual e fallback com hash
+                local ok1 = pcall(function() Net.hit:FireServer(head, list) end)
+                if not ok1 then
+                    pcall(function() Net.hit:FireServer(head, list, {}, hash) end)
+                end
+            end
         end)
         Nova.swings = Nova.swings + 1
         Nova.state = "atacando " .. maxT .. " alvo(s)"
@@ -8314,7 +8351,7 @@ local DISCORD_LINK = "https://discord.gg/SEU_CONVITE" -- troque pelo seu convite
 VERSION = "v7.3.2-RaidFix"
 local Debris = game:GetService("Debris")
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
-local GOLD, GOLD2, CHAMP = rgb(155, 104, 255), rgb(102, 63, 203), rgb(225, 213, 255)
+local GOLD, GOLD2, CHAMP = rgb(55, 130, 255), rgb(35, 90, 200), rgb(180, 210, 255)
 
 --==================== 0) CONFIG NOVA (salva no mesmo arquivo) ====================
 local DEF = {
