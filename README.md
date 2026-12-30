@@ -683,7 +683,7 @@ end
 
 -- BOTAO FLUTUANTE (constelacao desenhada; BUTTON_IMAGE opcional)
 do
-    local local fbSize = IS_MOBILE and 44 or 54
+    local fbSize = IS_MOBILE and 44 or 54
     fb = new("TextButton", {
         Size = UDim2.fromOffset(fbSize, fbSize), Position = UDim2.new(0, 12, 0.5, -fbSize/2), BackgroundColor3 = Color3.fromRGB(18, 20, 28),
         Text = "", AutoButtonColor = false, ZIndex = 50, ClipsDescendants = true,
@@ -1730,14 +1730,56 @@ local function moveTo(cf, speed, alive)
 end
 
 -- ENTRADAS ESPECIAIS: redemoinho do Sea 1 (Underwater City) e navio do Sea 2 (Cursed Ship).
-local ensureRegion
-do
+-- requestEntrance NAO precisa estar em cima do portal: basta invocar com o Vector3 de destino.
+-- Surface (mapa normal) = a | Inside (Underwater/Cursed) = b
 local PORTALS = {
-    [1] = {a = Vector3.new(3864.69, 6.74, -1926.21), b = Vector3.new(61163.85, 11.68, 1819.78),
+    [1] = {a = Vector3.new(3864.688, 6.737, -1926.214), b = Vector3.new(61163.85, 11.68, 1819.784),
            inB = function(p) return p.X > 40000 end, nameB = "Underwater City", required = true},
     [2] = {a = Vector3.new(-6508.56, 89.03, -132.84), b = Vector3.new(923.21, 126.98, 32852.83),
            inB = function(p) return p.Z > 25000 end, nameB = "Cursed Ship", required = false},
 }
+local RegionTransit = false -- true enquanto sai/entra por portal ou NPC
+local function inPortalRegionB(pos, sea)
+    local PT = PORTALS[sea or SEA]
+    return PT and pos and PT.inB(pos) or false
+end
+local function nearUnderwaterCity()
+    detectSea()
+    local r = root()
+    return SEA == 1 and r ~= nil and PORTALS[1].inB(r.Position)
+end
+local function inUnderwaterCityPos(pos)
+    return pos ~= nil and PORTALS[1].inB(pos)
+end
+
+-- Dispara o remote de entrada/saida (CommF_ requestEntrance)
+local function fireEntrance(destPos, setS, label)
+    setS = setS or function() end
+    label = label or "portal"
+    setS(label .. ": requestEntrance...")
+    local res
+    -- 1) invoke helper
+    res = invoke("requestEntrance", destPos)
+    -- 2) CommF_ direto (fallback se invoke falhar)
+    if res == nil then
+        pcall(function()
+            local rem = getRem()
+            if rem then res = rem:InvokeServer("requestEntrance", destPos) end
+        end)
+    end
+    -- 3) caminho alternativo usado por alguns scripts
+    pcall(function()
+        local remotes = RepS:FindFirstChild("Remotes")
+        local cf = remotes and remotes:FindFirstChild("CommF_")
+        if cf then cf:InvokeServer("requestEntrance", destPos) end
+    end)
+    print("[Capivara] requestEntrance -> " .. tostring(res) .. " dest=" .. tostring(destPos))
+    return res
+end
+
+-- Forca saida/entrada pelo portal (UW / Cursed Ship). Retorna true se ja esta na regiao certa.
+local ensureRegion
+do
 local fails, lastEntrance = {}, 0
 function ensureRegion(dest, alive, setS)
     detectSea()
@@ -1747,28 +1789,118 @@ function ensureRegion(dest, alive, setS)
     if not r then return true end
     local mineB, wantB = PT.inB(r.Position), PT.inB(dest)
     if mineB == wantB then fails[SEA] = 0 return true end
-    if (fails[SEA] or 0) >= 3 and not PT.required then return true end
+    if (fails[SEA] or 0) >= 6 and not PT.required then return true end
     local standAt = mineB and PT.b or PT.a
     local goTo = wantB and PT.b or PT.a
     local label = wantB and ("entrando em " .. PT.nameB) or ("saindo de " .. PT.nameB)
-    local d = (r.Position - standAt).Magnitude
-    if d > 12 then
-        setS(label .. " (indo ate a entrada, " .. math.floor(d) .. "m)")
-        moveTo(CFrame.new(standAt + Vector3.new(0, 3, 0)), Config.tweenSpeed, alive)
-        return false
+    setS = setS or function() end
+    if alive and not alive() then return false end
+
+    -- 1) PRIMEIRO: dispara o remote imediatamente (funciona de qualquer lugar da regiao)
+    if os.clock() - (lastEntrance or 0) >= 1.2 then
+        lastEntrance = os.clock()
+        fireEntrance(goTo, setS, label)
+        task.wait(1.6)
+        r = root()
+        if r and PT.inB(r.Position) == wantB then
+            fails[SEA] = 0
+            setS(label .. ": ok")
+            return true
+        end
     end
-    if os.clock() - lastEntrance < 4 then task.wait(0.5) return false end
+
+    -- 2) Se ainda nao saiu/entrou: tween perto do portal local e tenta de novo
+    r = root()
+    if r and (r.Position - standAt).Magnitude > 18 then
+        setS(label .. " (tween ao portal, " .. math.floor((r.Position - standAt).Magnitude) .. "m)")
+        local was = RegionTransit
+        RegionTransit = true
+        pcall(function()
+            moveTo(CFrame.new(standAt + Vector3.new(0, 4, 0)), math.max(Config.tweenSpeed or 300, 250), alive)
+        end)
+        RegionTransit = was
+        if alive and not alive() then return false end
+    end
+
     lastEntrance = os.clock()
-    setS(label .. "...")
-    local res = invoke("requestEntrance", goTo)
-    print("[Capivara] requestEntrance -> " .. tostring(res))
-    task.wait(2.5)
-    local r2 = root()
-    if r2 and PT.inB(r2.Position) == wantB then fails[SEA] = 0 return true end
+    fireEntrance(goTo, setS, label)
+    task.wait(1.8)
+    r = root()
+    if r and PT.inB(r.Position) == wantB then
+        fails[SEA] = 0
+        setS(label .. ": ok")
+        return true
+    end
+
+    -- 3) Ultimo recurso: teleportar o HRP no portal + remote (alguns anti-cheats bloqueiam, por isso e ultimo)
+    r = root()
+    if r then
+        pcall(function()
+            r.CFrame = CFrame.new(standAt + Vector3.new(0, 3, 0))
+            r.AssemblyLinearVelocity = Vector3.zero
+        end)
+        task.wait(0.35)
+        fireEntrance(goTo, setS, label)
+        task.wait(1.8)
+    end
+
+    r = root()
+    if r and PT.inB(r.Position) == wantB then
+        fails[SEA] = 0
+        setS(label .. ": ok")
+        return true
+    end
+
     fails[SEA] = (fails[SEA] or 0) + 1
-    setS(label .. ": o jogo nao me levou (tentativa " .. fails[SEA] .. "/3, resposta: " .. tostring(res) .. ")")
+    setS(label .. ": falhou (tentativa " .. fails[SEA] .. "/6)")
     return false
 end
+end
+
+-- Saida explicita da Underwater City (farm, chest, tp, qualquer coisa)
+local function exitUnderwaterCity(alive, setS)
+    if not nearUnderwaterCity() then return true end
+    setS = setS or function() end
+    setS("saindo da Underwater City pelo portal...")
+    local surface = PORTALS[1].a
+    local was = RegionTransit
+    RegionTransit = true
+    local ok, res = pcall(function()
+        -- Dispara o remote varias vezes com espera (jogo as vezes ignora o 1o)
+        for i = 1, 5 do
+            if not nearUnderwaterCity() then return true end
+            if alive and not alive() then return false end
+            fireEntrance(surface, setS, "saida UW (" .. i .. "/5)")
+            task.wait(1.5)
+            if not nearUnderwaterCity() then return true end
+            -- aproxima do portal interno entre tentativas
+            local r = root()
+            local standAt = PORTALS[1].b
+            if r and (r.Position - standAt).Magnitude > 25 then
+                pcall(function()
+                    moveTo(CFrame.new(standAt + Vector3.new(0, 4, 0)), math.max(Config.tweenSpeed or 300, 250), alive)
+                end)
+            else
+                -- ja perto: empurra no portal e puxa de novo
+                r = root()
+                if r then
+                    pcall(function()
+                        r.CFrame = CFrame.new(standAt + Vector3.new(0, 3, 0))
+                        r.AssemblyLinearVelocity = Vector3.zero
+                    end)
+                    task.wait(0.25)
+                end
+            end
+        end
+        return not nearUnderwaterCity()
+    end)
+    RegionTransit = was
+    if not ok then
+        setS("erro saida UW: " .. tostring(res))
+        return not nearUnderwaterCity()
+    end
+    if res then setS("saiu da Underwater City") end
+    return res == true
 end
 
 local function groundAt(point, exclude)
@@ -3346,6 +3478,13 @@ do
             task.wait(0.4)
             return not nearSubmerged()
         end
+        if RegionTransit then
+            -- ja estamos no fluxo de saida
+            task.wait(0.2)
+            return not nearSubmerged()
+        end
+        RegionTransit = true
+        local okExit, errExit = pcall(function()
         local r0 = root()
         if not r0 then return false end
         local start = r0.Position
@@ -3505,57 +3644,86 @@ do
         exitBusyUntil = os.clock() + 2.5
         if setS then setS("nao confirmei a saida da Submerged; tentando de novo em breve") end
         return not nearSubmerged()
+        end) -- pcall RegionTransit body
+        RegionTransit = false
+        if not okExit then
+            if setS then setS("erro na saida Submerged: " .. tostring(errExit)) end
+            return not nearSubmerged()
+        end
+        return errExit == true
     end
 end
 
--- Se destino esta FORA da Submerged e o player esta DENTRO, sai primeiro
+-- Helpers: destino esta na Submerged?
+local function destOnSubmerged(dest)
+    if not dest then return false end
+    local subCenter = locationPos("submerged") or submergedArrivalPos
+    if subCenter and (dest - subCenter).Magnitude <= 900 then return true end
+    for mob in pairs(SUBMERGED_MOBS or {}) do
+        for _, e in ipairs(mobsOf(mob)) do
+            if (e.p.Position - dest).Magnitude < 550 then return true end
+        end
+    end
+    -- Se estamos na Submerged e o destino esta perto do player, trata como "dentro"
+    local r = root()
+    if r and nearSubmerged() and (dest - r.Position).Magnitude < 400 then
+        return true
+    end
+    return false
+end
+
+-- RegionTransit ja declarado acima (evita loop em saidas)
+
+-- Se destino esta FORA da regiao especial e o player esta DENTRO, sai primeiro
+-- Cobre: Submerged (NPC -> Tiki) e Underwater City / Cursed Ship (portal)
 do
     local _ensureRegion = ensureRegion
-    local function destOnSubmerged(dest)
-        if not dest then return false end
-        local subCenter = locationPos("submerged") or submergedArrivalPos
-        if subCenter and (dest - subCenter).Magnitude <= 750 then return true end
-        -- mobs/quest da submerged perto do destino
-        for mob in pairs(SUBMERGED_MOBS or {}) do
-            for _, e in ipairs(mobsOf(mob)) do
-                if (e.p.Position - dest).Magnitude < 550 then return true end
-            end
-        end
-        return false
-    end
     function ensureRegion(dest, alive, setS)
-        if nearSubmerged() and dest and not destOnSubmerged(dest) then
+        setS = setS or function() end
+        if RegionTransit then return _ensureRegion(dest, alive, setS) end
+        if not dest then return _ensureRegion(dest, alive, setS) end
+        -- Submerged -> Tiki via NPC
+        if nearSubmerged() and not destOnSubmerged(dest) then
             if not exitSubmerged(alive, setS) then return false end
         end
+        -- Underwater City / Cursed Ship via portal (Sea 1 e 2)
         return _ensureRegion(dest, alive, setS)
     end
 end
 
--- Qualquer moveTo para fora da Submerged tenta sair pelo NPC primeiro
+-- Qualquer moveTo para fora da regiao especial tenta sair primeiro
 do
     local _moveTo = moveTo
     function moveTo(cf, speed, alive)
-        if nearSubmerged() and type(cf) == "userdata" then
+        if RegionTransit then
+            return _moveTo(cf, speed, alive)
+        end
+        if type(cf) == "userdata" then
             local dest = cf.Position
-            local subCenter = locationPos("submerged") or submergedArrivalPos
-            local outside = true
-            if subCenter and (dest - subCenter).Magnitude <= 750 then
-                outside = false
-            end
-            if outside then
-                for mob in pairs(SUBMERGED_MOBS or {}) do
-                    for _, e in ipairs(mobsOf(mob)) do
-                        if (e.p.Position - dest).Magnitude < 550 then
-                            outside = false
-                            break
-                        end
+            -- 1) Submerged Island: so sai pelo Submarine Worker -> Tiki
+            if nearSubmerged() then
+                local outside = not destOnSubmerged(dest)
+                if outside then
+                    if not exitSubmerged(alive, function() end) then
+                        return false
                     end
-                    if not outside then break end
                 end
             end
-            if outside then
-                if not exitSubmerged(alive, function() end) then
+            -- 2) Underwater City (Sea 1): so sai pelo portal
+            if nearUnderwaterCity() and not inUnderwaterCityPos(dest) then
+                if not exitUnderwaterCity(alive, function() end) then
                     return false
+                end
+            end
+            -- 3) Cursed Ship (Sea 2): so sai pelo portal do navio
+            detectSea()
+            local PT = PORTALS[SEA]
+            if PT and SEA == 2 then
+                local r = root()
+                if r and PT.inB(r.Position) and not PT.inB(dest) then
+                    if not ensureRegion(dest, alive, function() end) then
+                        return false
+                    end
                 end
             end
         end
@@ -5039,14 +5207,27 @@ local function beli()
     local ok, v = pcall(function() return lp.Data.Beli.Value end)
     return ok and tonumber(v) or nil
 end
+-- PORTALS / nearUnderwaterCity / exitUnderwaterCity ja definidos globalmente acima
+local UW_PORTAL_SURFACE = PORTALS[1].a
+local UW_PORTAL_CITY = PORTALS[1].b
+
 local function islandsList()
     local out = {}
     local loc = locationsFolder()
     if not loc then return out end
+    local onUW = nearUnderwaterCity()
     for _, p in ipairs(loc:GetChildren()) do
         if not isSubName(p.Name) and not string.match(p.Name, "^Island %d") then
             local okp, pos = pcall(function() return p:GetPivot().Position end)
-            if okp then table.insert(out, {name = p.Name, pos = pos}) end
+            if okp then
+                -- Na Underwater so lista pontos da propria cidade; fora dela ignora pontos da UW
+                local posUW = inUnderwaterCityPos(pos)
+                if onUW then
+                    if posUW then table.insert(out, {name = p.Name, pos = pos}) end
+                else
+                    if not posUW then table.insert(out, {name = p.Name, pos = pos}) end
+                end
+            end
         end
     end
     return out
@@ -5090,26 +5271,48 @@ local function posKey(part)
     return math.floor(p.X / 10) .. "," .. math.floor(p.Z / 10)
 end
 local function exitSubmergedForChest(alive, setS)
+    -- Prioridade: ir direto no Submarine Worker e escolher Tiki Outpost
+    if setS then setS("Submerged: indo ao NPC para voltar ao Tiki Outpost...") end
     return exitSubmerged(alive, setS)
 end
 regFeature("chest", 70, alwaysTrue, function(alive, setS)
     local r = root()
     if not r then setS("aguardando personagem") task.wait(1) return end
+    detectSea()
     local best, bd, total = nil, nil, 0
     local onSubmerged = nearSubmerged()
+    local onUW = nearUnderwaterCity()
     local submergedCenter = locationPos("submerged") or submergedArrivalPos
     for _, c in ipairs(chestList()) do
         total = total + 1
         local u1, u2 = CH.done[c.obj], CH.done[posKey(c.part)]
         if not ((u1 and u1 > os.clock()) or (u2 and u2 > os.clock())) then
             local d = (c.part.Position - r.Position).Magnitude
-            local localToSubmerged = not onSubmerged
-                or (submergedCenter and (c.part.Position - submergedCenter).Magnitude <= Config.chestSubmergedRadius)
-                or (not submergedCenter and d <= Config.chestSubmergedFallbackRadius)
-            if localToSubmerged and (not bd or d < bd) then best, bd = c, d end
+            local pos = c.part.Position
+            local okRegion = true
+            if onSubmerged then
+                -- So baus da propria Submerged
+                okRegion = (submergedCenter and (pos - submergedCenter).Magnitude <= Config.chestSubmergedRadius)
+                    or (not submergedCenter and d <= Config.chestSubmergedFallbackRadius)
+            elseif onUW then
+                -- So baus da Underwater City (nao tenta voar pro mapa normal)
+                okRegion = inUnderwaterCityPos(pos)
+            else
+                -- Fora: ignora baus da Submerged e da Underwater (entra por portal/NPC depois)
+                if inUnderwaterCityPos(pos) then
+                    okRegion = false
+                elseif submergedCenter and (pos - submergedCenter).Magnitude <= Config.chestSubmergedRadius then
+                    okRegion = false
+                end
+            end
+            if okRegion and (not bd or d < bd) then best, bd = c, d end
         end
     end
     if best then
+        -- Destino em outra regiao especial: sai/entra antes de path
+        if onUW and not inUnderwaterCityPos(best.part.Position) then
+            if not exitUnderwaterCity(alive, setS) then return end
+        end
         if not ensureRegion(best.part.Position, alive, setS) then return end
         local contact = best.part.Position + Vector3.new(0, 1, 0)
         local playerRoot = root()
@@ -5138,8 +5341,13 @@ regFeature("chest", 70, alwaysTrue, function(alive, setS)
         return
     end
 
+    -- Sem bau local: sai das regioes especiais antes de hop de ilha
     if nearSubmerged() then
         exitSubmergedForChest(alive, setS)
+        return
+    end
+    if nearUnderwaterCity() then
+        if not exitUnderwaterCity(alive, setS) then return end
         return
     end
 
@@ -5153,6 +5361,36 @@ regFeature("chest", 70, alwaysTrue, function(alive, setS)
         end
     end
     if not nxt then
+        -- Sem ilha normal restante: tenta regioes especiais se ainda houver bau la
+        local function hasPendingChest(pred)
+            for _, c in ipairs(chestList()) do
+                local u1, u2 = CH.done[c.obj], CH.done[posKey(c.part)]
+                if not ((u1 and u1 > os.clock()) or (u2 and u2 > os.clock())) then
+                    if pred(c.part.Position) then return true end
+                end
+            end
+            return false
+        end
+        if SEA == 1 and hasPendingChest(inUnderwaterCityPos) then
+            setS("indo a Underwater City (baus restantes) pelo portal")
+            local r0 = root()
+            if r0 and (r0.Position - UW_PORTAL_SURFACE).Magnitude > 14 then
+                moveTo(CFrame.new(UW_PORTAL_SURFACE + Vector3.new(0, 4, 0)), math.max(Config.tweenSpeed or 300, 250), alive)
+                return
+            end
+            invoke("requestEntrance", UW_PORTAL_CITY)
+            task.wait(2.6)
+            return
+        end
+        if SEA == 3 and hasPendingChest(function(pos)
+            local sc = locationPos("submerged") or submergedArrivalPos
+            if sc then return (pos - sc).Magnitude <= Config.chestSubmergedRadius end
+            return false
+        end) then
+            setS("indo a Submerged Island pelo Submarine Worker (Tiki)")
+            enterSubmerged(alive, setS)
+            return
+        end
         setS("volta concluida; reiniciando a busca por ilhas")
         CH.visited = {}
         task.wait(2)
@@ -5165,6 +5403,10 @@ regFeature("chest", 70, alwaysTrue, function(alive, setS)
         setS("ponto " .. nxt.name .. " sem terreno; procurando outra ilha")
         task.wait(0.5)
         return
+    end
+    -- Garante saida de UW/Submerged se ainda estiver preso
+    if nearUnderwaterCity() and not inUnderwaterCityPos(ground) then
+        if not exitUnderwaterCity(alive, setS) then return end
     end
     if not ensureRegion(ground, alive, setS) then return end
     local landing = ground + Vector3.new(0, 18, 0)
