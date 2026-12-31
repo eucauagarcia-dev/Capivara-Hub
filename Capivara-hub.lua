@@ -1,6 +1,6 @@
---// CAPIVARA HUB v7.3 STACK - Blox Fruits (Yama / Tushita / CDK + fixes)
+--// CAPIVARA HUB v7.6 Events/Xmas - Blox Fruits
 -- v7.2: Fast Attack estável, Submerged exit, Bones/Katakuri
--- v7.3: Auto Yama full, Auto Tushita full, Auto CDK + CDK Fully (stack farming)
+-- v7.5: Yama/Tushita/CDK refeitos (CDKQuest + portas/tochas reais)
 -- v7.4: UI estilo Maru Hub (dark navy + azul) + Fast Attack reforçado
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -34,7 +34,7 @@ end
 local IS_MOBILE = isMobileDevice()
 
 local NAME = "Capivara Hub"
-local VERSION = "v7.4.1-Mobile"
+local VERSION = "v7.6-EventsXmas"
 local CFG_FILE = "OrionHub_config.json"
 local BTN = {b64 = {
     "iVBORw0KGgoAAAANSUhEUgAAAHgAAAB4CAYAAAA5ZDbSAABrgUlEQVR42t39d7xnVXX/jz/33qe82+1t7vQ+zNA7CArYwQYqRCNq7GhMNMbkk4",
@@ -1487,6 +1487,7 @@ T.quests = newTab("Quests")
 T.race = newTab("Race")
 T.raids = newTab("Raids")
 T.sea = newTab("Sea Event")
+T.events = newTab("Events")
 T.fruit = newTab("Fruits")
 T.items = newTab("Get & Upgrade Items")
 T.loc = newTab("Location")
@@ -7561,467 +7562,408 @@ if showSea(2) then
 end
 if showSea(3) then
     T.items.Section("Sea 3: espadas de boss")
-    local eliteProg, eliteProgAt = 0, 0
     -- ========== STACK FARMING: YAMA / TUSHITA / CDK ==========
     local eliteProg, eliteProgAt = 0, 0
     local function getEliteProgress()
-        if os.clock() - eliteProgAt > 8 then
+        if os.clock() - eliteProgAt > 6 then
             eliteProgAt = os.clock()
-            local p = invoke("EliteHunter", "Progress")
-            if type(p) == "number" then eliteProg = p end
+            local pr = invoke("EliteHunter", "Progress")
+            if type(pr) == "number" then eliteProg = pr end
         end
         return eliteProg
     end
 
-    local function goHydraTemple(alive, setS)
-        setS("indo para Hydra Island (cascata / templo secreto)...")
-        local hydra = locationPos("hydra") or locationPos("hydraisland")
-        if hydra then
-            moveTo(CFrame.new(hydra + Vector3.new(0, 20, 0)), Config.tweenSpeed, alive)
-        end
-        -- procura a cascata / entrada do templo
-        local best, bestD
-        local function scan(root)
-            if not root then return end
-            for _, o in ipairs(root:GetDescendants()) do
-                local n = norm(o.Name)
-                if (string.find(n, "waterfall", 1, true) or string.find(n, "secret", 1, true)
-                    or string.find(n, "temple", 1, true) or string.find(n, "yama", 1, true))
-                    and (o:IsA("BasePart") or o:IsA("Model")) then
-                    local p = o:IsA("BasePart") and o or o:FindFirstChildWhichIsA("BasePart", true)
-                    if p then
-                        local rp = root()
-                        local d = rp and (p.Position - rp.Position).Magnitude or 0
-                        if not bestD or d < bestD then best, bestD = p, d end
-                    end
-                end
-            end
-        end
-        pcall(function()
-            local r = root()
-            if not r then return end
-            scan(workspace)
-        end)
-        if best then
-            moveTo(CFrame.new(best.Position + Vector3.new(0, 4, 0)), Config.tweenSpeed, alive)
-        elseif hydra then
-            -- ponto tipico da cascata na Hydra (aprox)
-            moveTo(CFrame.new(hydra + Vector3.new(-80, 5, 40)), Config.tweenSpeed, alive)
-        end
-        task.wait(0.3)
-        -- tenta quebrar porta / atravessar
-        pcall(function()
-            local char = lp.Character
-            local tool = char and char:FindFirstChildOfClass("Tool")
-            if tool then tool:Activate() end
-        end)
-        -- flash step / skills se existirem
-        pcall(function()
-            if VIM then
-                VIM:SendKeyEvent(true, Enum.KeyCode.Q, false, game)
-                task.wait(0.05)
-                VIM:SendKeyEvent(false, Enum.KeyCode.Q, false, game)
-            end
-        end)
+    local function equipNamed(name)
+        local t = findTool({norm(name)})
+        if t then equipTool(t) return true end
+        return false
+    end
+
+    local function killNamed(names, alive, setS, label, hover, timeout)
+        local list = targetsByNames(names, {"Enemies"})
+        if #list == 0 then return false end
+        local best = nearestOf(list)
+        if not best then return false end
+        setS(label)
+        ActiveCombatMob = best.mdl.Name
+        engage(best, alive, hover or 16, false, Config.tweenSpeed, timeout or 12)
         return true
     end
 
-    local function killGhostsInTemple(alive, setS)
-        setS("matando Ghosts / Zumbis do templo...")
-        local names = {"ghost", "zombie", "revenant", "spirit"}
-        local t0 = os.clock()
-        while alive() and os.clock() - t0 < 90 do
-            local list = targetsByNames(names, {"Enemies", "Characters"})
-            if #list == 0 then
-                -- tambem pega qualquer mob perto
-                local near = {}
-                local r = root()
-                if r then
-                    local en = workspace:FindFirstChild("Enemies")
-                    if en then
-                        for _, m in ipairs(en:GetChildren()) do
-                            local h = m:FindFirstChildOfClass("Humanoid")
-                            local p = m:FindFirstChild("HumanoidRootPart")
-                            if h and p and h.Health > 0 and (p.Position - r.Position).Magnitude < 120 then
-                                near[#near + 1] = {mdl = m, part = p, hum = h}
-                            end
-                        end
-                    end
+    local function partAt(path)
+        local cur = workspace
+        for seg in string.gmatch(path, "[^%.]+") do
+            if not cur then return nil end
+            cur = cur:FindFirstChild(seg)
+        end
+        if not cur then return nil end
+        if cur:IsA("BasePart") then return cur end
+        return cur:FindFirstChildWhichIsA("BasePart", true)
+    end
+
+    local function clickPart(part)
+        if not part then return end
+        local model = part:FindFirstAncestorOfClass("Model") or part
+        pcall(function() firePrompts(model) end)
+        if fireclickdetector then
+            pcall(function()
+                for _, d in ipairs(model:GetDescendants()) do
+                    if d:IsA("ClickDetector") then fireclickdetector(d) end
                 end
-                if #near == 0 then return true end
-                list = near
-            end
-            local best = nearestOf(list)
-            if best then
-                ActiveCombatMob = best.mdl.Name
-                engage(best, alive, Config.farmDist or 14, false, Config.tweenSpeed, 25)
-            else
-                break
-            end
-            task.wait(0.2)
+                local cd = part:FindFirstChildOfClass("ClickDetector")
+                if cd then fireclickdetector(cd) end
+            end)
+        end
+    end
+
+    local function gotoPos(pos, alive, setS, label)
+        local r = root()
+        if not r then return false end
+        local d = (r.Position - pos).Magnitude
+        if d > 18 then
+            setS(label .. " (" .. math.floor(d) .. "m)")
+            if d > 1400 then flyTween(pos + Vector3.new(0, 6, 0), alive)
+            else moveTo(CFrame.new(pos + Vector3.new(0, 4, 0)), Config.tweenSpeed, alive) end
+            return false
         end
         return true
     end
 
-    local function pullYamaSword(alive, setS)
-        setS("clicando na Yama no altar (infinito ate pegar)...")
-        local t0 = os.clock()
-        while alive() and os.clock() - t0 < 120 do
-            if ownsItem("Yama") then return true end
-            -- procura a espada / altar
-            local swordPart
-            for _, o in ipairs(workspace:GetDescendants()) do
-                local n = norm(o.Name)
-                if (string.find(n, "yama", 1, true) or string.find(n, "cursedkatana", 1, true)
-                    or string.find(n, "swordstone", 1, true) or string.find(n, "pull", 1, true))
-                    and (o:IsA("BasePart") or o:IsA("Model") or o:IsA("ProximityPrompt") or o:IsA("ClickDetector")) then
-                    local p = o:IsA("BasePart") and o or (o:FindFirstChildWhichIsA("BasePart", true) or o.Parent)
-                    if p and p:IsA("BasePart") then
-                        swordPart = p
-                        break
-                    end
-                end
-            end
-            if swordPart then
-                moveTo(CFrame.new(swordPart.Position + Vector3.new(0, 3, 2)), Config.tweenSpeed, alive)
-                task.wait(0.15)
-            end
-            -- click / prompt / remote
-            pcall(function()
-                local r = root()
-                if r and swordPart then
-                    local model = swordPart:FindFirstAncestorOfClass("Model") or swordPart
-                    firePrompts(model)
-                    if fireclickdetector then
-                        for _, d in ipairs(model:GetDescendants()) do
-                            if d:IsA("ClickDetector") then pcall(fireclickdetector, d) end
-                        end
-                    end
-                end
-            end)
-            clickUi({"pull", "yama", "claim", "take", "pegar", "aceitar", "yes", "sim"}, true)
-            -- VirtualUser click no centro
-            pcall(function()
-                if VIM and swordPart and workspace.CurrentCamera then
-                    local sp = workspace.CurrentCamera:WorldToViewportPoint(swordPart.Position)
-                    VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, true, game, 1)
-                    task.wait(0.04)
-                    VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, false, game, 1)
-                end
-            end)
-            pcall(function()
-                invoke("PullYama")
-                invoke("ClaimYama")
-                invoke("Yama", "Pull")
-            end)
-            task.wait(0.35)
-            if ownsItem("Yama") then return true end
-        end
-        return ownsItem("Yama")
-    end
-
-    -- Auto Yama simples (so elites, como antes)
-    regFeature("swYama", 35, alwaysTrue, function(alive, setS)
-        if ownsItem("Yama") then setS("voce ja tem a Yama") uiSet("swYama", false) return end
+    local YAMA_ROOM = Vector3.new(5251.9, 1004.5, 440.32)
+    local function yamaTick(alive, setS)
+        if ownsItem("Yama") then return "done" end
         detectSea()
-        if SEA ~= 3 then setS("a Yama so existe no Sea 3") task.wait(2) return end
-        local prog = getEliteProgress()
-        if prog >= 30 then
-            setS("30/30 Elites! Ative Auto Yama (Full) para puxar no templo")
-            return
-        end
-        eliteStep(alive, function(t) setS("Elites: " .. prog .. "/30 | " .. t) end)
-    end)
-
-    -- Auto Yama FULL: elites + templo + ghosts + click infinito + desliga
-    regFeature("swYamaFull", 40, alwaysTrue, function(alive, setS)
-        if ownsItem("Yama") then
-            setS("Yama obtida! desligando Auto Yama Full")
-            uiSet("swYamaFull", false)
-            uiSet("swYama", false)
-            return
-        end
-        detectSea()
-        if SEA ~= 3 then setS("Yama: precisa estar no Sea 3") task.wait(2) return end
+        if SEA ~= 3 then setS("Yama so no Sea 3") task.wait(1.5) return "sea" end
         local prog = getEliteProgress()
         if prog < 30 then
-            eliteStep(alive, function(t) setS("Yama Full | Elites " .. prog .. "/30 | " .. t) end)
-            return
+            eliteStep(alive, function(t) setS("Yama | Elites " .. prog .. "/30 | " .. t) end)
+            return "elites"
         end
-        setS("Yama Full | 30/30 → templo Hydra")
-        goHydraTemple(alive, setS)
-        if not alive() then return end
-        killGhostsInTemple(alive, setS)
-        if not alive() then return end
-        if pullYamaSword(alive, setS) then
-            setS("Yama obtida com sucesso!")
-            uiSet("swYamaFull", false)
-            uiSet("swYama", false)
+        local handle = partAt("Map.Waterfall.SealedKatana.Handle")
+        local dest = handle and handle.Position or YAMA_ROOM
+        if not gotoPos(dest, alive, setS, "Yama | 30/30 templo da cascata") then return "goto" end
+        if killNamed({"ghost", "hellsmessenger", "hellmessenger"}, alive, setS, "Yama | matando Ghost / Hell's Messenger", 14, 10) then
+            return "ghosts"
         end
-    end)
-
-    -- Tushita FULL
-    -- Coordenadas aproximadas das 5 tochas no Floating Turtle (ordem tipica)
-    local TUSHITA_TORCHES = {
-        Vector3.new(-1320, 30, -450),   -- bridge arch (approx - script procura por nome tambem)
-        Vector3.new(-1180, 25, -380),
-        Vector3.new(-1100, 40, -520),
-        Vector3.new(-1250, 15, -600),
-        Vector3.new(-1050, 35, -480),
-    }
-    local function findTorches()
-        local found = {}
-        for _, o in ipairs(workspace:GetDescendants()) do
-            local n = norm(o.Name)
-            if (string.find(n, "torch", 1, true) or string.find(n, "holytorch", 1, true))
-                and (o:IsA("BasePart") or o:IsA("Model") or o:IsA("ProximityPrompt")) then
-                local p = o:IsA("BasePart") and o or o:FindFirstChildWhichIsA("BasePart", true)
-                if p then found[#found + 1] = p end
-            end
-        end
-        return found
-    end
-    local function lightTorches(alive, setS)
-        setS("acendendo as 5 tochas (Holy Torch)...")
-        -- equipa Holy Torch se tiver
-        pcall(function()
-            local bag = lp:FindFirstChild("Backpack")
-            if bag then
-                for _, t in ipairs(bag:GetChildren()) do
-                    if string.find(norm(t.Name), "holytorch", 1, true) or string.find(norm(t.Name), "holy torch", 1, true) then
-                        local h = hum()
-                        if h then h:EquipTool(t) end
-                        break
-                    end
-                end
-            end
-        end)
-        local torches = findTorches()
-        local targets = {}
-        if #torches >= 3 then
-            for _, p in ipairs(torches) do targets[#targets + 1] = p.Position end
+        setS("Yama | clicando na Sealed Katana")
+        if handle then
+            clickPart(handle)
         else
-            for _, v in ipairs(TUSHITA_TORCHES) do targets[#targets + 1] = v end
+            local h2 = partAt("Map.Waterfall.SealedKatana.Handle")
+            if h2 then clickPart(h2) end
         end
-        for i, pos in ipairs(targets) do
-            if not alive() then return false end
-            setS("tocha " .. i .. "/" .. #targets)
-            moveTo(CFrame.new(pos + Vector3.new(0, 4, 0)), math.max(Config.tweenSpeed, 350), alive)
-            task.wait(0.2)
-            pcall(function()
-                local near = findTorches()
-                for _, p in ipairs(near) do
-                    if (p.Position - pos).Magnitude < 40 then
-                        local model = p:FindFirstAncestorOfClass("Model") or p
-                        firePrompts(model)
-                        if fireclickdetector then
-                            for _, d in ipairs(model:GetDescendants()) do
-                                if d:IsA("ClickDetector") then pcall(fireclickdetector, d) end
-                            end
-                        end
-                    end
-                end
-            end)
-            clickUi({"light", "torch", "acender", "yes", "sim"}, true)
-            pcall(function()
-                if VIM then
-                    VIM:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-                    task.wait(0.05)
-                    VIM:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-                end
-            end)
-            task.wait(0.25)
-        end
-        return true
+        clickUi({"pull", "yama", "claim", "take", "yes", "sim"}, true)
+        task.wait(0.4)
+        if ownsItem("Yama") then return "done" end
+        return "click"
     end
 
-    local function killLongma(alive, setS)
-        setS("procurando / matando Longma...")
-        local t0 = os.clock()
-        while alive() and os.clock() - t0 < 120 do
-            if ownsItem("Tushita") then return true end
-            local list = targetsByNames({"longma"}, {"Enemies"})
-            if #list == 0 then
-                -- porta do hideout perto dos Fishman
-                local fish = locationPos("fishman") or locationPos("floatingturtle") or locationPos("turtle")
-                if fish then
-                    moveTo(CFrame.new(fish + Vector3.new(0, 10, 0)), Config.tweenSpeed, alive)
-                end
-                task.wait(0.5)
-            else
-                local best = nearestOf(list)
-                if best then
-                    ActiveCombatMob = best.mdl.Name
-                    engage(best, alive, Config.bossHeight or 20, true, Config.tweenSpeed, 50)
-                end
-            end
-            task.wait(0.3)
-        end
-        return ownsItem("Tushita")
+    -- porta do templo (so abre com rip_indra vivo) + 5 tochas na ordem da Turtle
+    local TUSHITA_DOOR = Vector3.new(5148.04, 162.35, 910.55)
+    local TUSHITA_DOOR_ALT = Vector3.new(5661.53, 1013.09, -334.96)
+    local TUSHITA_TORCHES = {
+        Vector3.new(-10752, 417, -9366),
+        Vector3.new(-11672, 334, -9474),
+        Vector3.new(-12132, 521, -10655),
+        Vector3.new(-13336, 486, -6985),
+        Vector3.new(-13489, 332, -7925),
+    }
+    local tushitaTorchIdx = 1
+    local function indraAlive()
+        if #targetsByNames({"ripindra"}, {"Enemies"}) > 0 then return true end
+        local rs = game:GetService("ReplicatedStorage")
+        return rs:FindFirstChild("rip_indra") ~= nil or rs:FindFirstChild("rip_indra True Form") ~= nil
     end
-
-    regFeature("swTushita", 35, alwaysTrue, function(alive, setS)
-        if ownsItem("Tushita") then setS("voce ja tem a Tushita") uiSet("swTushita", false) return end
+    local function tushitaTick(alive, setS)
+        if ownsItem("Tushita") then return "done" end
         detectSea()
-        if SEA ~= 3 then setS("Tushita so no Sea 3") task.wait(2) return end
-        setS("Tushita: use Tushita (Full) — precisa de rip_indra vivo + tochas")
-        task.wait(2)
-    end)
-
-    regFeature("swTushitaFull", 40, alwaysTrue, function(alive, setS)
-        if ownsItem("Tushita") then
-            setS("Tushita obtida! desligando")
-            uiSet("swTushitaFull", false)
-            uiSet("swTushita", false)
-            return
-        end
-        detectSea()
-        if SEA ~= 3 then setS("Tushita Full: Sea 3 necessario") task.wait(2) return end
+        if SEA ~= 3 then setS("Tushita so no Sea 3") task.wait(1.5) return "sea" end
         local lvl = getLevel()
         if lvl < 2000 then
             setS("Tushita precisa Level 2000+ (atual: " .. lvl .. ")")
             task.wait(2)
-            return
+            return "level"
         end
-        -- verifica se Indra esta vivo
-        local indraList = targetsByNames({"ripindra", "indra"}, {"Enemies"})
-        if #indraList == 0 then
-            setS("Tushita Full: rip_indra precisa estar VIVO no servidor (God's Chalice). Aguardando...")
+        if not indraAlive() then
+            setS("Tushita: rip_indra precisa estar VIVO neste servidor (God's Chalice)")
             task.wait(2)
-            return
+            return "indra"
         end
-        setS("Indra vivo → templo Hydra / portal Tushita")
-        goHydraTemple(alive, setS)
-        if not alive() then return end
-        killGhostsInTemple(alive, setS)
-        if not alive() then return end
-        -- tenta entrar no portal brilhante
-        setS("entrando no portal do templo (Floating Turtle)...")
+        equipNamed("Holy Torch")
+        local door = partAt("Map.Turtle.TushitaGate") or partAt("Map.HydraIsland.Portal")
+        local doorPos = door and door.Position or TUSHITA_DOOR
+        local r = root()
+        -- se ainda esta longe da turtle, entra pela porta primeiro
+        local nearTurtle = false
+        for _, tp in ipairs(TUSHITA_TORCHES) do
+            if r and (r.Position - tp).Magnitude < 2500 then nearTurtle = true break end
+        end
+        if not nearTurtle then
+            if not gotoPos(doorPos, alive, setS, "Tushita | porta do templo") then return "door" end
+            if door then clickPart(door) end
+            -- segunda porta classica se a primeira nao teleportou
+            if r and (r.Position - TUSHITA_DOOR_ALT).Magnitude > 80 then
+                gotoPos(TUSHITA_DOOR_ALT, alive, setS, "Tushita | portal alternativo")
+            end
+            task.wait(0.6)
+            return "door"
+        end
+        equipNamed("Holy Torch")
+        if tushitaTorchIdx > #TUSHITA_TORCHES then tushitaTorchIdx = 1 end
+        local pos = TUSHITA_TORCHES[tushitaTorchIdx]
+        if not gotoPos(pos, alive, setS, "Tushita | tocha " .. tushitaTorchIdx .. "/5") then return "torch" end
+        setS("Tushita | acendendo tocha " .. tushitaTorchIdx .. "/5")
         pcall(function()
-            for _, o in ipairs(workspace:GetDescendants()) do
-                local n = norm(o.Name)
-                if string.find(n, "portal", 1, true) or string.find(n, "gate", 1, true) or string.find(n, "glow", 1, true) then
-                    local p = o:IsA("BasePart") and o or o:FindFirstChildWhichIsA("BasePart", true)
-                    if p and root() and (p.Position - root().Position).Magnitude < 200 then
-                        moveTo(CFrame.new(p.Position), Config.tweenSpeed, alive)
-                        firePrompts(o:FindFirstAncestorOfClass("Model") or o)
-                        break
+            local ok, parts = pcall(function() return workspace:GetPartBoundsInRadius(pos, 30, OverlapParams.new()) end)
+            if ok and parts then
+                for _, part in ipairs(parts) do
+                    local n = norm(part.Name) .. norm(part.Parent and part.Parent.Name or "")
+                    if string.find(n, "torch", 1, true) or string.find(n, "brazier", 1, true) then
+                        clickPart(part)
                     end
                 end
             end
         end)
-        task.wait(1.5)
-        lightTorches(alive, setS)
-        if not alive() then return end
-        if killLongma(alive, setS) then
-            setS("Tushita obtida!")
+        clickUi({"light", "torch", "acender", "yes", "sim"}, true)
+        tushitaTorchIdx = tushitaTorchIdx + 1
+        if killNamed({"longma"}, alive, setS, "Tushita | matando Longma", Config.bossHeight or 20, 14) then
+            return "longma"
+        end
+        task.wait(0.25)
+        if ownsItem("Tushita") then return "done" end
+        return "torch"
+    end
+
+    local function swordMastery(name)
+        local want = norm(name)
+        local inv = invoke("getInventory")
+        if type(inv) == "table" then
+            for _, it in pairs(inv) do
+                if type(it) == "table" and norm(it.Name or "") == want then
+                    local m = it.Mastery or it.Level or it.mastery
+                    if type(m) == "number" and m > 0 then return m end
+                end
+            end
+        end
+        local tool = findTool({want})
+        if tool then
+            local m = tool:GetAttribute("Mastery") or tool:GetAttribute("Level")
+            if type(m) == "number" and m > 0 then return m end
+            local v = tool:FindFirstChild("Level") or tool:FindFirstChild("Mastery")
+            if v and v:IsA("ValueBase") and type(v.Value) == "number" then return v.Value end
+        end
+        return nil -- desconhecido (nao bloqueia o CDK)
+    end
+
+    local function cdkStage(n)
+        if type(n) ~= "number" then return 0 end
+        if n < 0 then return math.abs(n) end
+        return n
+    end
+
+    local BOAT_SPOTS = {
+        Vector3.new(-4602.51, 16.45, -2881.0),
+        Vector3.new(4001.19, 10.09, -2654.86),
+        Vector3.new(-9530.76, 7.25, -8375.51),
+    }
+    local HEAVEN_TORCHES = {
+        Vector3.new(-22529.62, 5275.77, 3873.57),
+        Vector3.new(-22637.29, 5281.37, 3749.29),
+        Vector3.new(-22791.14, 5277.17, 3667.24),
+    }
+    local HELL_ANCHOR = Vector3.new(-8932.32, 146.83, 6062.55)
+    local CDK_BOSS = Vector3.new(-12318.19, 601.95, -6538.66)
+    local boatIdx, heavenIdx = 1, 1
+
+    local function cdkTick(alive, setS)
+        if ownsItem("Cursed Dual Katana") then return "done" end
+        detectSea()
+        if SEA ~= 3 then setS("CDK so no Sea 3") task.wait(1.5) return "sea" end
+        local lvl = getLevel()
+        if lvl < 2200 then
+            setS("CDK precisa Level 2200+ (atual: " .. lvl .. ")")
+            task.wait(2)
+            return "level"
+        end
+        if not ownsItem("Yama") or not ownsItem("Tushita") then
+            setS("CDK precisa de Yama e Tushita")
+            task.wait(2)
+            return "swords"
+        end
+        local ym = swordMastery("Yama")
+        local tm = swordMastery("Tushita")
+        if (ym and ym < 350) or (tm and tm < 350) then
+            local low = (not ym or ym < 350) and "Yama" or "Tushita"
+            equipNamed(low)
+            setS(string.format("CDK | mastery %s %s/350 (farmando um mob)", low, tostring((low == "Yama" and ym or tm) or "?")))
+            if not killNamed({"posessedmummy", "possessedmummy", "demonicsoul", "headbaker", "bakingstaff", "cakeguard", "cookiecrafter"}, alive, setS, "CDK | farmando mastery da " .. low, 14, 10) then
+                local haunted = locationPos("haunted") or Vector3.new(-9500, 160, 5900)
+                gotoPos(haunted, alive, setS, "CDK | indo ao Haunted farmar mastery")
+            end
+            task.wait(0.3)
+            return "mastery"
+        end
+
+        local doorState = invoke("CDKQuest", "OpenDoor")
+        local prog = invoke("CDKQuest", "Progress")
+        local evil, good = 0, 0
+        if type(prog) == "table" then
+            evil = cdkStage(prog.Evil or prog.evil)
+            good = cdkStage(prog.Good or prog.good)
+        end
+        setS(string.format("CDK | Evil %s | Good %s | porta %s", tostring(evil), tostring(good), tostring(doorState)))
+
+        local crypt = partAt("Map.Turtle.Cursed.BossDoor") or partAt("Map.Turtle.Cursed.Door")
+        if (evil == 0 or good == 0) and crypt then
+            if not gotoPos(crypt.Position, alive, setS, "CDK | Crypt / porta") then return "crypt" end
+            clickPart(crypt)
+            local npc = approachNPC({"cryptmaster", "crypt"}, {"floatingturtle", "turtle", "mansion"}, alive, setS, "o Crypt Master", 4)
+            if npc then
+                firePrompts(npc:FindFirstAncestorOfClass("Model") or npc)
+                clickUi({"enter", "yes", "sim", "accept", "open"}, true)
+            end
+        end
+
+        local function sideDone(n) return n >= 6 end
+
+        if not sideDone(evil) then
+            equipNamed("Yama")
+            if evil <= 2 then
+                invoke("CDKQuest", "StartTrial", "Evil")
+                setS("CDK | Yama: iniciando trial (Evil)")
+                task.wait(0.4)
+                return "start-evil"
+            elseif evil == 3 then
+                -- Pain and Suffering: o jogo exige tomar dano com a Yama
+                equipNamed("Yama")
+                setS("CDK | Yama Pain and Suffering: tome ~8000 de dano com a Yama equipada")
+                task.wait(1.2)
+                return "pain"
+            elseif evil == 4 then
+                equipNamed("Yama")
+                if not killNamed({"forestpirate", "junglepirate", "musketeer"}, alive, setS, "CDK | Yama Haze: matando alvos", 14, 10) then
+                    local fp = Vector3.new(-13206, 426, -7964)
+                    if not gotoPos(fp, alive, setS, "CDK | Yama Haze (Forest Pirate)") then return "haze" end
+                    killNamed({"forestpirate"}, alive, setS, "CDK | Yama Haze", 14, 8)
+                end
+                return "haze"
+            else
+                equipNamed("Yama")
+                local reaper = targetsByNames({"soulreaper"}, {"Enemies"})
+                if #reaper > 0 then
+                    local best = nearestOf(reaper)
+                    setS("CDK | Fear the Reaper: chega perto e deixa o Soul Reaper te derrotar (nao ataca)")
+                    if best and best.part then
+                        moveTo(CFrame.new(best.part.Position + Vector3.new(0, 2, 6)), Config.tweenSpeed, alive)
+                    end
+                    task.wait(0.8)
+                    return "reaper"
+                end
+                if not gotoPos(HELL_ANCHOR, alive, setS, "CDK | Yama Hell Dimension / Soul Reaper") then return "hell" end
+                invoke("CDKQuest", "StartTrial", "Evil")
+                return "hell"
+            end
+        end
+
+        if not sideDone(good) then
+            equipNamed("Tushita")
+            if good <= 2 then
+                invoke("CDKQuest", "StartTrial", "Good")
+                setS("CDK | Tushita: iniciando trial (Good)")
+                task.wait(0.4)
+                return "start-good"
+            elseif good == 3 then
+                if boatIdx > #BOAT_SPOTS then boatIdx = 1 end
+                local spot = BOAT_SPOTS[boatIdx]
+                if not gotoPos(spot, alive, setS, "CDK | Tushita Docks " .. boatIdx .. "/3") then return "boats" end
+                equipNamed("Tushita")
+                local npc = approachNPC({"luxuryboatdealer", "boatdealer"}, {}, alive, setS, "Luxury Boat Dealer", 3)
+                if npc then
+                    firePrompts(npc:FindFirstAncestorOfClass("Model") or npc)
+                    invoke("CDKQuest", "BoatQuest", npc, "Check")
+                    clickUi({"yes", "sim", "boat", "talk"}, true)
+                end
+                boatIdx = boatIdx + 1
+                return "boats"
+            elseif good == 4 then
+                equipNamed("Tushita")
+                local castle = locationPos("castleonthesea") or locationPos("castle") or Vector3.new(-5000, 314, -3000)
+                if not killNamed({"pirate", "raid"}, alive, setS, "CDK | Tushita Sense of Duty (raid do castelo)", 16, 10) then
+                    gotoPos(castle, alive, setS, "CDK | Tushita indo ao Castle on the Sea")
+                end
+                return "duty"
+            else
+                equipNamed("Tushita")
+                if heavenIdx > #HEAVEN_TORCHES then heavenIdx = 1 end
+                local hp = HEAVEN_TORCHES[heavenIdx]
+                if not gotoPos(hp, alive, setS, "CDK | Tushita Soulless tocha " .. heavenIdx .. "/3") then return "heaven" end
+                pcall(function()
+                    local ok, parts = pcall(function() return workspace:GetPartBoundsInRadius(hp, 40, OverlapParams.new()) end)
+                    if ok and parts then
+                        for _, part in ipairs(parts) do
+                            local n = norm(part.Name)
+                            if string.find(n, "torch", 1, true) or string.find(n, "brazier", 1, true) then clickPart(part) end
+                        end
+                    end
+                end)
+                heavenIdx = heavenIdx + 1
+                killNamed({"cakequeen", "heavensguardian", "heavenlyguardian"}, alive, setS, "CDK | Tushita Soulless boss", Config.bossHeight or 22, 12)
+                return "heaven"
+            end
+        end
+
+        -- trials feitos: boss final
+        equipNamed("Yama")
+        invoke("CDKQuest", "StartTrial", "Boss")
+        local bossDoor = partAt("Map.Turtle.Cursed.BossDoor")
+        local dest = bossDoor and bossDoor.Position or CDK_BOSS
+        if not gotoPos(dest, alive, setS, "CDK | Cursed Skeleton Boss") then return "boss" end
+        if bossDoor then clickPart(bossDoor) end
+        if not killNamed({"cursedskeletonboss", "cursedskeleton"}, alive, setS, "CDK | matando Cursed Skeleton Boss", Config.bossHeight or 20, 14) then
+            setS("CDK | trials OK, aguardando o Cursed Skeleton Boss")
+            task.wait(0.8)
+        end
+        if ownsItem("Cursed Dual Katana") then return "done" end
+        return "boss"
+    end
+
+    regFeature("swYama", 35, alwaysTrue, function(alive, setS)
+        if ownsItem("Yama") then setS("voce ja tem a Yama") uiSet("swYama", false) return end
+        yamaTick(alive, setS)
+    end)
+
+    regFeature("swYamaFull", 40, alwaysTrue, function(alive, setS)
+        local st = yamaTick(alive, setS)
+        if st == "done" or ownsItem("Yama") then
+            setS("Yama obtida! desligando")
+            uiSet("swYamaFull", false)
+            uiSet("swYama", false)
+        end
+    end)
+
+    regFeature("swTushita", 35, alwaysTrue, function(alive, setS)
+        if ownsItem("Tushita") then setS("voce ja tem a Tushita") uiSet("swTushita", false) return end
+        tushitaTick(alive, setS)
+    end)
+
+    regFeature("swTushitaFull", 40, alwaysTrue, function(alive, setS)
+        local st = tushitaTick(alive, setS)
+        if st == "done" or ownsItem("Tushita") then
+            setS("Tushita obtida! desligando")
             uiSet("swTushitaFull", false)
             uiSet("swTushita", false)
         end
     end)
 
-    -- CDK: verifica pre-reqs e tenta Crypt Master + trials basicos
-    local function swordMastery(name)
-        -- tenta ler mastery do tool
-        local tool = findTool({norm(name)})
-        if tool then
-            local m = tool:GetAttribute("Mastery") or tool:GetAttribute("Level")
-            if type(m) == "number" then return m end
-            local v = tool:FindFirstChild("Level") or tool:FindFirstChild("Mastery")
-            if v and v:IsA("ValueBase") then return v.Value end
-        end
-        -- fallback via remote / data
-        local ok, res = pcall(function() return invoke("GetMastery", name) end)
-        if ok and type(res) == "number" then return res end
-        return 0
-    end
-
     regFeature("swCDK", 45, alwaysTrue, function(alive, setS)
-        if ownsItem("Cursed Dual Katana") then
+        local st = cdkTick(alive, setS)
+        if st == "done" or ownsItem("Cursed Dual Katana") then
             setS("CDK obtida! desligando")
-            uiSet("swCDK", false)
-            uiSet("swCDKFull", false)
-            return
-        end
-        detectSea()
-        if SEA ~= 3 then setS("CDK so no Sea 3") task.wait(2) return end
-        local lvl = getLevel()
-        if lvl < 2200 then
-            setS("CDK precisa Level 2200+ (atual: " .. lvl .. ")")
-            task.wait(2)
-            return
-        end
-        if not ownsItem("Yama") or not ownsItem("Tushita") then
-            setS("CDK precisa de Yama + Tushita no inventario")
-            task.wait(2)
-            return
-        end
-        local ym = swordMastery("Yama")
-        local tm = swordMastery("Tushita")
-        if ym < 350 or tm < 350 then
-            setS(string.format("Mastery: Yama %d/350 | Tushita %d/350 — farme mastery primeiro", ym, tm))
-            task.wait(2)
-            return
-        end
-        setS("CDK: indo ao Crypt Master (Floating Turtle / atras da Mansion)...")
-        local turtle = locationPos("floatingturtle") or locationPos("turtle") or locationPos("mansion")
-        if turtle then
-            moveTo(CFrame.new(turtle + Vector3.new(0, 40, 0)), Config.tweenSpeed, alive)
-        end
-        local npc = approachNPC({"cryptmaster", "crypt", "alucard"}, {"floatingturtle", "turtle", "mansion"}, alive, setS, "o Crypt Master", 12)
-        if npc then
-            firePrompts(npc:FindFirstAncestorOfClass("Model") or npc)
-            clickUi({"enter", "yes", "sim", "accept", "crypt", "open"}, true)
-            task.wait(0.5)
-        end
-        -- tenta interagir com scrolls
-        pcall(function()
-            for _, o in ipairs(workspace:GetDescendants()) do
-                local n = norm(o.Name)
-                if string.find(n, "scroll", 1, true) or string.find(n, "yama", 1, true) or string.find(n, "tushita", 1, true) then
-                    local p = o:IsA("BasePart") and o or o:FindFirstChildWhichIsA("BasePart", true)
-                    if p and root() and (p.Position - root().Position).Magnitude < 80 then
-                        moveTo(CFrame.new(p.Position + Vector3.new(0, 3, 0)), Config.tweenSpeed, alive)
-                        firePrompts(o:FindFirstAncestorOfClass("Model") or o)
-                        clickUi({"read", "start", "trial", "yes", "sim"}, true)
-                    end
-                end
-            end
-        end)
-        -- boss final cursed skeleton
-        local skel = targetsByNames({"cursedskeleton", "skeleton", "alucard"}, {"Enemies"})
-        if #skel > 0 then
-            setS("CDK: matando Cursed Skeleton (use Yama ou Tushita)...")
-            -- equipa Yama/Tushita
-            pcall(function()
-                local bag = lp:FindFirstChild("Backpack")
-                if bag then
-                    for _, t in ipairs(bag:GetChildren()) do
-                        local n = norm(t.Name)
-                        if n == "yama" or n == "tushita" then
-                            local h = hum()
-                            if h then h:EquipTool(t) end
-                            break
-                        end
-                    end
-                end
-            end)
-            local best = nearestOf(skel)
-            if best then
-                ActiveCombatMob = best.mdl.Name
-                engage(best, alive, Config.bossHeight or 20, true, Config.tweenSpeed, 60)
-            end
-        else
-            setS("CDK: complete os 6 trials dos scrolls (Yama x3 + Tushita x3). Script auxilia no Crypt e no boss final.")
-            task.wait(1.5)
-        end
-        if ownsItem("Cursed Dual Katana") then
             uiSet("swCDK", false)
             uiSet("swCDKFull", false)
         end
     end)
 
-    -- CDK Fully: se faltar Yama/Tushita, roda os fulls primeiro, depois CDK
     regFeature("swCDKFull", 50, alwaysTrue, function(alive, setS)
         if ownsItem("Cursed Dual Katana") then
             setS("CDK Fully concluido!")
@@ -8029,33 +7971,22 @@ if showSea(3) then
             uiSet("swCDK", false)
             return
         end
-        detectSea()
-        if SEA ~= 3 then setS("CDK Fully: Sea 3") task.wait(2) return end
         if not ownsItem("Yama") then
-            setS("CDK Fully → obtendo Yama primeiro...")
-            uiSet("swYamaFull", true)
-            -- executa um tick do yama full inline
-            if not Config.swYamaFull then Config.swYamaFull = true end
-            task.wait(0.5)
+            setS("CDK Fully | obtendo Yama")
+            yamaTick(alive, setS)
             return
         end
         if not ownsItem("Tushita") then
-            setS("CDK Fully → obtendo Tushita primeiro (precisa Indra vivo)...")
-            if not Config.swTushitaFull then Config.swTushitaFull = true end
-            task.wait(0.5)
+            setS("CDK Fully | obtendo Tushita")
+            tushitaTick(alive, setS)
             return
         end
-        local ym = swordMastery("Yama")
-        local tm = swordMastery("Tushita")
-        if ym < 350 or tm < 350 then
-            setS(string.format("CDK Fully: mastery Yama %d | Tushita %d (precisa 350 cada). Farma mastery com as espadas.", ym, tm))
-            task.wait(2)
-            return
+        setS("CDK Fully | Yama e Tushita ok, seguindo trials")
+        local st = cdkTick(alive, setS)
+        if st == "done" then
+            uiSet("swCDKFull", false)
+            uiSet("swCDK", false)
         end
-        -- repassa pro CDK normal
-        setS("CDK Fully: pre-reqs OK → Crypt Master / trials")
-        -- força tick do CDK
-        if not Config.swCDK then Config.swCDK = true end
     end)
 
     T.items.Section("Stack Farming (Yama / Tushita / CDK)")
@@ -8065,7 +7996,7 @@ if showSea(3) then
     T.items.Feature("Auto Tushita (Full) — tochas + Longma", "swTushitaFull", "grind")
     T.items.Feature("Auto CDK", "swCDK", "grind")
     T.items.Feature("Auto CDK (Fully) — Yama+Tushita+CDK", "swCDKFull", "grind")
-    T.items.Note("Yama Full: faz 30 Elite Hunters, vai na cascata da Hydra, mata ghosts e clica na espada ate pegar (desliga sozinho).\nTushita Full: precisa rip_indra VIVO no server; entra no portal, acende 5 tochas e mata Longma (desliga sozinho).\nCDK Fully: se faltar Yama/Tushita, pega primeiro; depois Crypt Master + trials. Trials manuais (dano/haze/etc) ainda precisam de ajuda em alguns passos.")
+    T.items.Note("Yama: 30 Elite Hunters, Sealed Katana na cascata (Map.Waterfall) e Ghosts.\nTushita: rip_indra vivo, porta do templo, 5 tochas na ordem e Longma.\nCDK: CDKQuest (OpenDoor/Progress/StartTrial). Pain and Suffering ainda precisa de outro player te bater com a Yama equipada. Fully faz Yama, depois Tushita, depois os trials.")
     track("Yama")
     track("Tushita")
     track("Cursed Dual Katana")
@@ -9024,7 +8955,7 @@ end
 --==================== CAPIVARA v7.1 ADD-ON (integrado ao script; nao cole separado) ====================
 ;(function()
 local DISCORD_LINK = "https://discord.gg/SEU_CONVITE" -- troque pelo seu convite
-VERSION = "v7.3.2-RaidFix"
+VERSION = "v7.6-EventsXmas"
 local Debris = game:GetService("Debris")
 local function rgb(r, g, b) return Color3.fromRGB(r, g, b) end
 local GOLD, GOLD2, CHAMP = rgb(55, 130, 255), rgb(35, 90, 200), rgb(180, 210, 255)
@@ -9038,6 +8969,8 @@ local DEF = {
     sniper = false, snKitsune = false, snDragon = false, snLeopard = false, snDough = false, snBuddha = false,
     snPortal = false, snVenom = false, snShadow = false, snControl = false, snMammoth = false,
     mirageGear = false, autoLegend = false, autoHakiColor = false, legendMinBeli = 2500000,
+    evAlert = true, evMirage = false, evKitsune = false, evPrehist = false, evLegend = false, evIndra = false,
+    xGift = false, xKrampus = false, xDelivery = false,
     plNoclip = false, jumpOn = false, jumpVal = 50, gravOn = false, gravVal = 196,
     walkAnim = 1, runAnim = 1, jumpAnim = 1, masteryAlways = false,
 }
@@ -9054,6 +8987,14 @@ for _, k in ipairs({"flyOn", "fruitRain", "bossSelFarm", "bossAllFarm", "gravOn"
 Sched.idle.bossSelFarm = "aguardando o boss selecionado nascer"
 Sched.idle.bossAllFarm = "aguardando algum boss conhecido nascer"
 Sched.idle.mirageGear = "aguardando a Mirage Island aparecer (Sea 3, de noite)"
+Sched.idle.evMirage = "aguardando a Mirage Island"
+Sched.idle.evKitsune = "aguardando a Kitsune Island"
+Sched.idle.evPrehist = "aguardando a Prehistoric Island"
+Sched.idle.evLegend = "aguardando o Legendary Sword Dealer"
+Sched.idle.evIndra = "aguardando o rip_indra"
+Sched.idle.xGift = "procurando presentes de Natal no mapa"
+Sched.idle.xKrampus = "farmando ornamentos e meias para o Krampus"
+Sched.idle.xDelivery = "entregando presentes nas casas do North Pole"
 local origGrav = workspace.Gravity
 
 --==================== 1) TEMA: CAFE OBSIDIANA + OURO CHAMPANHE ====================
@@ -9464,7 +9405,7 @@ local function applyLayout()
     content.Size = UDim2.new(1, -16, 1, narrow and -80 or -108)
     content.Position = UDim2.fromOffset(8, narrow and 76 or 98)
     if sideProfile then sideProfile.Visible = false end
-    local tabW = narrow and 72 or 108
+    local tabW = narrow and 64 or 90
     for _, t in ipairs(tabs) do
         t.btn.Size = UDim2.fromOffset(tabW, narrow and 24 or 30)
         t.btn.TextSize = narrow and 9 or 12
@@ -10059,6 +10000,543 @@ end, function(alive, setS)
     end
 end)
 
+--==================== EVENTS ====================
+do
+    local Lighting = game:GetService("Lighting")
+    local evNote = T.events.Note("Lendo o servidor...")
+    statusSetters.events = function(t) evNote.Text = t end
+
+    local function mapFolder(...)
+        local map = workspace:FindFirstChild("Map")
+        if not map then return nil end
+        for _, name in ipairs({...}) do
+            local c = map:FindFirstChild(name)
+            if c then return c end
+        end
+        return nil
+    end
+    local function pivotOf(inst)
+        if not inst then return nil end
+        if inst:IsA("BasePart") then return inst.Position end
+        local ok, cf = pcall(function() return inst:GetPivot() end)
+        if ok and cf then return cf.Position end
+        local p = inst:FindFirstChildWhichIsA("BasePart", true)
+        return p and p.Position
+    end
+    local function fullMoon()
+        local ok, phase = pcall(function() return Lighting:GetMoonPhase() end)
+        return ok and phase == Enum.MoonPhase.Full
+    end
+    local function legendNpc()
+        local npcs = workspace:FindFirstChild("NPCs")
+        if not npcs then return nil end
+        for _, n in ipairs(npcs:GetChildren()) do
+            local ln = string.lower(n.Name)
+            if string.find(ln, "legendary", 1, true) and (string.find(ln, "sword", 1, true) or string.find(ln, "dealer", 1, true)) then
+                return n
+            end
+        end
+        return nil
+    end
+    local function indraUp()
+        if #targetsByNames({"ripindra"}, {"Enemies"}) > 0 then return true end
+        return game:GetService("ReplicatedStorage"):FindFirstChild("rip_indra") ~= nil
+    end
+
+    local function scanEvents()
+        return {
+            {id = "mirage", on = mapFolder("MysticIsland", "MirageIsland") ~= nil, label = "Mirage Island"},
+            {id = "kitsune", on = mapFolder("KitsuneIsland", "KitsuneShrine") ~= nil, label = "Kitsune Island"},
+            {id = "prehist", on = mapFolder("PrehistoricIsland", "Prehistoric") ~= nil, label = "Prehistoric Island"},
+            {id = "moon", on = fullMoon(), label = "Lua cheia"},
+            {id = "legend", on = legendNpc() ~= nil, label = "Legendary Sword Dealer"},
+            {id = "indra", on = indraUp(), label = "rip_indra"},
+            {id = "factory", on = workspace:FindFirstChild("Enemies") ~= nil and workspace.Enemies:FindFirstChild("Core") ~= nil, label = "Fabrica"},
+            {id = "sea", on = #targetsByNames({"seabeast", "leviathan", "terrorshark"}, {"SeaBeasts", "Enemies"}) > 0, label = "Sea Beast / Leviathan / Terrorshark"},
+        }
+    end
+
+    local seen = {}
+    task.spawn(function()
+        while not Stopped and gui.Parent do
+            local rows = scanEvents()
+            local parts = {}
+            for _, e in ipairs(rows) do
+                parts[#parts + 1] = (e.on and "[ON] " or "[--] ") .. e.label
+                if Config.evAlert and e.on and not seen[e.id] then
+                    Notify("Evento", e.label .. " apareceu neste servidor", "ok")
+                end
+                seen[e.id] = e.on
+            end
+            evNote.Text = table.concat(parts, "\n")
+            task.wait(2.5)
+        end
+    end)
+
+    local function goIsland(inst, alive, setS, label, extraY)
+        local pos = pivotOf(inst)
+        if not pos then setS(label .. ": ilha sumiu") return end
+        flyTo(pos + Vector3.new(0, extraY or 80, 0), alive, setS, label, 0)
+    end
+
+    T.events.Section("Radar")
+    T.events.Toggle("Avisar quando um evento aparecer", "Notificacao quando Mirage, Kitsune, Prehistoric, dealer, Indra, fabrica ou sea beast entra no servidor.", "evAlert")
+    T.events.Note("O painel atualiza sozinho. [ON] = esta neste servidor agora.")
+
+    T.events.Section("Ir sozinho")
+    T.events.Feature("Auto Mirage (Gear)", "evMirage")
+    T.events.Feature("Auto Kitsune Island", "evKitsune")
+    T.events.Feature("Auto Prehistoric Island", "evPrehist")
+    T.events.Feature("Auto Legendary Dealer", "evLegend")
+    T.events.Feature("Auto rip_indra", "evIndra")
+    T.events.Note("Quando o evento existe, o script vai ate la. Mirage tenta pegar a Gear. Dealer chega no NPC. Indra ataca o boss.")
+
+    regFeature("evMirage", 32, function()
+        return mapFolder("MysticIsland", "MirageIsland") ~= nil
+    end, function(alive, setS)
+        local mi = mapFolder("MysticIsland", "MirageIsland")
+        if not mi then return end
+        local gear
+        for _, d in ipairs(mi:GetDescendants()) do
+            if string.find(string.lower(d.Name), "gear", 1, true) and (d:IsA("BasePart") or d:IsA("Model")) then gear = d break end
+        end
+        if not gear then
+            goIsland(mi, alive, setS, "Events | Mirage Island", 350)
+            return
+        end
+        local part = partOf(gear)
+        if part and flyTo(part.Position, alive, setS, "Events | Mirage Gear", 3) then
+            touch(part)
+            firePrompts(gear:IsA("Model") and gear or part.Parent)
+            task.wait(1)
+        end
+    end)
+
+    regFeature("evKitsune", 32, function()
+        return mapFolder("KitsuneIsland", "KitsuneShrine") ~= nil
+    end, function(alive, setS)
+        local isl = mapFolder("KitsuneIsland", "KitsuneShrine")
+        if not isl then return end
+        local shrine
+        for _, d in ipairs(isl:GetDescendants()) do
+            local n = string.lower(d.Name)
+            if (string.find(n, "shrine", 1, true) or string.find(n, "statue", 1, true)) and (d:IsA("BasePart") or d:IsA("Model")) then
+                shrine = d
+                break
+            end
+        end
+        if shrine then
+            local part = partOf(shrine)
+            if part then flyTo(part.Position + Vector3.new(0, 6, 0), alive, setS, "Events | Kitsune shrine", 0) return end
+        end
+        goIsland(isl, alive, setS, "Events | Kitsune Island", 40)
+    end)
+
+    regFeature("evPrehist", 32, function()
+        return mapFolder("PrehistoricIsland", "Prehistoric") ~= nil
+    end, function(alive, setS)
+        local isl = mapFolder("PrehistoricIsland", "Prehistoric")
+        if isl then goIsland(isl, alive, setS, "Events | Prehistoric Island", 50) end
+    end)
+
+    regFeature("evLegend", 32, function()
+        return legendNpc() ~= nil
+    end, function(alive, setS)
+        local npc = legendNpc()
+        if not npc then return end
+        local part = partOf(npc)
+        if not part then setS("Events | dealer sem peca") return end
+        if flyTo(part.Position, alive, setS, "Events | Legendary Sword Dealer", 4) then
+            firePrompts(npc:IsA("Model") and npc or part.Parent)
+            clickUi({"yes", "sim", "buy", "comprar"}, true)
+            setS("Events | no Legendary Sword Dealer")
+            task.wait(1)
+        end
+    end)
+
+    regFeature("evIndra", 22, function()
+        return #targetsByNames({"ripindra"}, {"Enemies"}) > 0
+    end, function(alive, setS)
+        local list = targetsByNames({"ripindra"}, {"Enemies"})
+        if #list == 0 then return end
+        local best = nearestOf(list)
+        setS("Events | rip_indra")
+        engage(best, alive, Config.bossHeight, Config.bossSkills, Config.tweenSpeed, 25)
+    end)
+
+    local function matCount(name)
+        local want = norm(name)
+        local n = 0
+        local inv = invoke("getInventory")
+        if type(inv) == "table" then
+            for _, it in pairs(inv) do
+                if type(it) == "table" and norm(it.Name or "") == want then
+                    n = n + (tonumber(it.Count or it.Amount or it.Quantity or it.Value) or 1)
+                end
+            end
+        end
+        return n
+    end
+
+    local FESTIVE = {"boxedsnowman", "presentgoon", "runawayelf", "evilelf", "presentthief", "gingerbread"}
+    local function festiveList()
+        return targetsByNames(FESTIVE, {"Enemies"})
+    end
+    local function isGiftModel(inst)
+        if not inst or inst:IsA("Terrain") then return false end
+        if inst:FindFirstChildOfClass("Humanoid") then return false end
+        local n = norm(inst.Name)
+        if n == "" then return false end
+        if string.find(n, "giftbox", 1, true) or string.find(n, "presentbox", 1, true)
+            or string.find(n, "christmasgift", 1, true) or string.find(n, "xmasgift", 1, true)
+            or string.find(n, "wrappedgift", 1, true) then
+            return true
+        end
+        return n == "gift" or n == "present" or n == "christmaspresent"
+    end
+    local giftCache, giftCacheAt = {}, 0
+    local function nearestGift()
+        if os.clock() - giftCacheAt > 2.5 then
+            giftCacheAt = os.clock()
+            giftCache = {}
+            local roots = {}
+            local map = workspace:FindFirstChild("Map")
+            if map then roots[#roots + 1] = map end
+            for _, n in ipairs({"GiftBoxes", "Gifts", "Christmas", "Event", "ChristmasEvent"}) do
+                local f = workspace:FindFirstChild(n)
+                if f then roots[#roots + 1] = f end
+            end
+            local function scan(folder, depth)
+                if depth > 3 then return end
+                for _, c in ipairs(folder:GetChildren()) do
+                    if isGiftModel(c) then
+                        local p = partOf(c)
+                        if p then giftCache[#giftCache + 1] = p end
+                    elseif c:IsA("Folder") or c:IsA("Model") then
+                        scan(c, depth + 1)
+                    end
+                end
+            end
+            for _, r0 in ipairs(roots) do scan(r0, 1) end
+        end
+        local r = root()
+        local best, bd
+        local alive = {}
+        for _, p in ipairs(giftCache) do
+            if p.Parent then
+                alive[#alive + 1] = p
+                if r then
+                    local d = (p.Position - r.Position).Magnitude
+                    if not bd or d < bd then best, bd = p, d end
+                end
+            end
+        end
+        giftCache = alive
+        return best, bd
+    end
+
+    local function breakGift(part, alive, setS)
+        if not part or not part.Parent then return end
+        local pos = part.Position
+        if not gotoPos and flyTo then
+            flyTo(pos + Vector3.new(0, 4, 0), alive, setS, "Events | presente", 3)
+        else
+            moveTo(CFrame.new(pos + Vector3.new(0, 3, 2)), Config.tweenSpeed, alive)
+        end
+        setS("Events | quebrando presente")
+        local t0 = os.clock()
+        while alive() and part.Parent and os.clock() - t0 < 8 do
+            equipWeapon()
+            attackNow()
+            pcall(function()
+                local tool = lp.Character and lp.Character:FindFirstChildOfClass("Tool")
+                if tool then tool:Activate() end
+            end)
+            local model = part:FindFirstAncestorOfClass("Model") or part
+            pcall(function() firePrompts(model) end)
+            if fireclickdetector then
+                pcall(function()
+                    for _, d in ipairs(model:GetDescendants()) do
+                        if d:IsA("ClickDetector") then fireclickdetector(d) end
+                    end
+                end)
+            end
+            local spawned = festiveList()
+            if #spawned > 0 then break end
+            task.wait(0.25)
+        end
+    end
+
+    local function giftStep(alive, setS, prefix)
+        prefix = prefix or "Gift"
+        local mobs = festiveList()
+        if #mobs > 0 then
+            local best = nearestOf(mobs)
+            setS(prefix .. " | matando " .. best.mdl.Name)
+            engage(best, alive, Config.farmDist or 14, false, Config.tweenSpeed, 12)
+            return "mob"
+        end
+        local kr = targetsByNames({"krampus"}, {"Enemies"})
+        if #kr > 0 then
+            local best = nearestOf(kr)
+            setS(prefix .. " | Krampus apareceu")
+            engage(best, alive, Config.bossHeight or 18, true, Config.tweenSpeed, 16)
+            return "krampus"
+        end
+        local gift, dist = nearestGift()
+        if not gift then
+            setS(prefix .. " | nenhum presente carregado por perto; andando para achar mais")
+            local r = root()
+            if r then
+                moveTo(CFrame.new(r.Position + Vector3.new(math.random(-400, 400), 40, math.random(-400, 400))), Config.tweenSpeed, alive)
+            end
+            task.wait(0.4)
+            return "search"
+        end
+        setS(prefix .. " | presente a " .. math.floor(dist or 0) .. "m")
+        breakGift(gift, alive, setS)
+        return "gift"
+    end
+
+    local function northPole()
+        local map = workspace:FindFirstChild("Map")
+        if not map then return nil end
+        for _, n in ipairs({"NorthPole", "North Pole", "ChristmasIsland", "Christmas", "XmasIsland"}) do
+            local c = map:FindFirstChild(n)
+            if c then
+                if c:IsA("BasePart") then return c.Position end
+                local ok, cf = pcall(function() return c:GetPivot() end)
+                if ok and cf then return cf.Position end
+            end
+        end
+        return nil
+    end
+
+    T.events.Section("Natal 2026")
+    T.events.Feature("Auto Gift Box", "xGift")
+    T.events.Note("Quebra os presentes espalhados nas ilhas. Se sair Boxed Snowman, Present Goon, Runaway Elf, Evil Elf ou Present Thief, mata antes de ir no proximo.")
+    T.events.Feature("Auto Boss Krampus", "xKrampus")
+    T.events.Note("Farma presente ate 30 Christmas Ornaments e 10 Christmas Stockings. Entrega no Tree Elf, entra no portal e mata o Krampus.")
+    T.events.Feature("Auto Presentes (casas)", "xDelivery")
+    T.events.Note("Vai no Papai Noel do North Pole, pega o lote de presentes e entrega nas casas: desce a chamine, interage com tudo dentro da casa e sai pela lareira. Repete ate acabar o lote.")
+
+    local DEL = {phase = "santa", chimney = nil, insideUntil = 0, done = {}}
+    local function hasGiftTool()
+        return findTool({"gift", "present", "christmasgift"}) ~= nil
+    end
+    local function poleFolder()
+        local map = workspace:FindFirstChild("Map")
+        if not map then return nil end
+        for _, n in ipairs({"NorthPole", "North Pole", "ChristmasIsland", "Christmas", "XmasIsland"}) do
+            local c = map:FindFirstChild(n)
+            if c then return c end
+        end
+        return nil
+    end
+    local function collectNamed(rootInst, words, limit)
+        local out = {}
+        if not rootInst then return out end
+        local function okName(n)
+            for _, w in ipairs(words) do
+                if string.find(n, w, 1, true) then return true end
+            end
+            return false
+        end
+        for _, d in ipairs(rootInst:GetDescendants()) do
+            if okName(norm(d.Name)) and (d:IsA("BasePart") or d:IsA("Model") or d:IsA("ProximityPrompt")) then
+                local p = d:IsA("BasePart") and d or partOf(d) or (d.Parent and d.Parent:IsA("BasePart") and d.Parent)
+                if p and p:IsA("BasePart") then
+                    out[#out + 1] = p
+                    if limit and #out >= limit then break end
+                end
+            end
+        end
+        return out
+    end
+    local function nearestPart(list, fromPos)
+        local best, bd
+        for _, p in ipairs(list) do
+            if p.Parent then
+                local d = (p.Position - fromPos).Magnitude
+                if not bd or d < bd then best, bd = p, d end
+            end
+        end
+        return best, bd
+    end
+    local function interactAround(pos, radius)
+        local n = 0
+        local ok, parts = pcall(function() return workspace:GetPartBoundsInRadius(pos, radius, OverlapParams.new()) end)
+        if not ok or not parts then return 0 end
+        local seen = {}
+        for _, p in ipairs(parts) do
+            local model = p:FindFirstAncestorOfClass("Model") or p
+            if not seen[model] then
+                seen[model] = true
+                firePrompts(model)
+                if fireclickdetector then
+                    for _, d in ipairs(model:GetDescendants()) do
+                        if d:IsA("ClickDetector") then pcall(fireclickdetector, d) n = n + 1 end
+                    end
+                end
+            end
+        end
+        clickUi({"deliver", "give", "present", "gift", "interact", "yes", "sim", "accept", "entregar", "casa"}, true)
+        return n
+    end
+
+    local function deliveryStep(alive, setS)
+        local pole = northPole()
+        local folder = poleFolder()
+        local r = root()
+        if not r then return end
+        if pole and (r.Position - pole).Magnitude > 80 and DEL.phase ~= "inside" then
+            setS("Presentes | indo ao North Pole")
+            if (r.Position - pole).Magnitude > 1500 then flyTween(pole + Vector3.new(0, 25, 0), alive)
+            else moveTo(CFrame.new(pole + Vector3.new(0, 10, 0)), Config.tweenSpeed, alive) end
+            return
+        end
+        if not hasGiftTool() or DEL.phase == "santa" then
+            DEL.phase = "santa"
+            local npc = approachNPC({"santaclaws", "santaclaus", "santa"}, {"northpole", "christmas", "xmas"}, alive, setS, "o Papai Noel", 6)
+            if npc then
+                firePrompts(npc:FindFirstAncestorOfClass("Model") or npc)
+                clickUi({"gift", "present", "quest", "deliver", "start", "yes", "sim", "accept", "pegar"}, true)
+                pcall(function()
+                    invoke("Santa")
+                    invoke("SantaClaws")
+                    invoke("Christmas2026", "Gifts")
+                    invoke("GiftDelivery", "Start")
+                end)
+                setS("Presentes | falando com o Papai Noel para pegar o lote")
+                task.wait(0.6)
+                if hasGiftTool() then DEL.phase = "roof" end
+            else
+                setS("Presentes | nao achei o Papai Noel no North Pole")
+                task.wait(1)
+            end
+            return
+        end
+        if DEL.phase == "inside" then
+            setS("Presentes | dentro da casa, fazendo a entrega")
+            interactAround(r.Position, 70)
+            local fires = collectNamed(folder, {"fireplace", "lareira", "chimneyexit", "exit"}, 20)
+            local fp = nearestPart(fires, r.Position)
+            if not fp then
+                local all = collectNamed(folder, {"fireplace", "chimney"}, 30)
+                fp = nearestPart(all, r.Position)
+            end
+            if fp and (fp.Position - r.Position).Magnitude < 18 then
+                moveTo(CFrame.new(fp.Position), Config.tweenSpeed, alive)
+                interactAround(fp.Position, 12)
+                if os.clock() > DEL.insideUntil then
+                    DEL.phase = "roof"
+                    if DEL.chimney then DEL.done[DEL.chimney] = os.clock() end
+                    DEL.chimney = nil
+                end
+            elseif fp then
+                moveTo(CFrame.new(fp.Position + Vector3.new(0, 2, 0)), Config.tweenSpeed, alive)
+            else
+                interactAround(r.Position, 100)
+                if os.clock() > DEL.insideUntil then DEL.phase = "roof" end
+            end
+            task.wait(0.35)
+            return
+        end
+        local chimneys = collectNamed(folder, {"chimney", "chamine", "delivery", "housegift", "giftdrop"}, 40)
+        local best, bd
+        for _, p in ipairs(chimneys) do
+            local id = string.format("%d_%d", math.floor(p.Position.X), math.floor(p.Position.Z))
+            local when = DEL.done[id]
+            if not when or os.clock() - when > 90 then
+                local d = (p.Position - r.Position).Magnitude
+                if not bd or d < bd then best, bd, DEL._id = p, d, id end
+            end
+        end
+        if not best then
+            setS("Presentes | nenhuma chamine nova; voltando no Papai Noel")
+            DEL.phase = "santa"
+            DEL.done = {}
+            task.wait(0.5)
+            return
+        end
+        if bd > 14 then
+            setS("Presentes | indo na casa (" .. math.floor(bd) .. "m)")
+            if bd > 800 then flyTween(best.Position + Vector3.new(0, 12, 0), alive)
+            else moveTo(CFrame.new(best.Position + Vector3.new(0, 6, 0)), Config.tweenSpeed, alive) end
+            return
+        end
+        setS("Presentes | descendo a chamine")
+        moveTo(CFrame.new(best.Position - Vector3.new(0, 18, 0)), Config.tweenSpeed, alive)
+        DEL.phase = "inside"
+        DEL.chimney = DEL._id
+        DEL.insideUntil = os.clock() + 7
+        task.wait(0.4)
+    end
+
+    regFeature("xDelivery", 34, alwaysTrue, function(alive, setS)
+        deliveryStep(alive, setS)
+    end)
+
+    regFeature("xGift", 36, alwaysTrue, function(alive, setS)
+        giftStep(alive, setS, "Gift")
+    end)
+    regFeature("xKrampus", 30, alwaysTrue, function(alive, setS)
+        local live = targetsByNames({"krampus"}, {"Enemies"})
+        if #live > 0 then
+            local best = nearestOf(live)
+            setS("Krampus | matando o boss")
+            engage(best, alive, Config.bossHeight or 20, true, Config.tweenSpeed, 18)
+            return
+        end
+        local ornaments = matCount("Christmas Ornament")
+        local stockings = matCount("Christmas Stocking")
+        if ornaments < 30 or stockings < 10 then
+            setS(string.format("Krampus | materiais %d/30 ornamentos, %d/10 meias", ornaments, stockings))
+            giftStep(alive, setS, "Krampus")
+            return
+        end
+        local pole = northPole()
+        if pole then
+            local r = root()
+            if r and (r.Position - pole).Magnitude > 40 then
+                setS("Krampus | indo ao North Pole")
+                if (r.Position - pole).Magnitude > 1500 then flyTween(pole + Vector3.new(0, 20, 0), alive)
+                else moveTo(CFrame.new(pole + Vector3.new(0, 8, 0)), Config.tweenSpeed, alive) end
+                return
+            end
+        end
+        local npc = approachNPC({"treeelf"}, {"northpole", "christmas", "xmas"}, alive, setS, "o Tree Elf", 6)
+        if npc then
+            firePrompts(npc:FindFirstAncestorOfClass("Model") or npc)
+            clickUi({"give", "summon", "decorate", "krampus", "yes", "sim", "ornament", "stocking"}, true)
+            pcall(function()
+                invoke("TreeElf")
+                invoke("Christmas2026", "Krampus")
+                invoke("Krampus", "Summon")
+            end)
+            setS("Krampus | entregando 30 ornamentos e 10 meias ao Tree Elf")
+            task.wait(0.8)
+        else
+            setS("Krampus | materiais ok, nao achei o Tree Elf (North Pole)")
+            task.wait(1)
+        end
+        local r = root()
+        if r then
+            local ok, parts = pcall(function() return workspace:GetPartBoundsInRadius(r.Position, 250, OverlapParams.new()) end)
+            if ok and parts then
+                for _, p in ipairs(parts) do
+                    local n = norm(p.Name) .. norm(p.Parent and p.Parent.Name or "")
+                    if string.find(n, "portal", 1, true) or string.find(n, "krampus", 1, true) then
+                        moveTo(CFrame.new(p.Position + Vector3.new(0, 4, 0)), Config.tweenSpeed, alive)
+                        firePrompts(p:FindFirstAncestorOfClass("Model") or p)
+                        break
+                    end
+                end
+            end
+        end
+    end)
+end
+
 -- Frutas: Fruit Sniper
 do
     T.fruit.Section("Fruit Sniper (loja)")
@@ -10362,10 +10840,10 @@ do
 
     local layout = side:FindFirstChildOfClass("UIListLayout")
     if layout then layout.SortOrder = Enum.SortOrder.LayoutOrder end
-    local order = {{Inicio, "Status"}, {T.main, "General"}, {Bosses, "Multi Farm"}, {T.quests, "Get & Upgrade Items"},
+    local order = {{Inicio, "Status"}, {T.main, "General"}, {T.events, "Events"}, {Bosses, "Multi Farm"}, {T.quests, "Get & Upgrade Items"},
         {T.sea, "Race & Sea"}, {T.raids, "Fruit & Raid"}, {tShop, "Shop"},
         {T.player, "Local Player"}, {Pvp, "Visual"}, {T.cfg, "Settings"}}
-    local tabIcons = {"▤", "⚔", "☠", "▣", "≈", "✦", "⌖", "♙", "◉", "⚙"}
+    local tabIcons = {"▤", "⚔", "★", "☠", "▣", "≈", "✦", "⌖", "♙", "◉", "⚙"}
     for i, p in ipairs(order) do
         p[1].btn.LayoutOrder = i
         p[1].btn.Text = "  " .. tabIcons[i] .. "   " .. p[2]
